@@ -9,7 +9,7 @@ public final class TestPostgresContainer {
     }
 
     public static PostgreSQLContainer create() {
-        DockerImageName image = DockerImageName.parse("pgvector/pg17").asCompatibleSubstituteFor("postgres");
+        DockerImageName image = DockerImageName.parse("pgvector/pgvector:pg17").asCompatibleSubstituteFor("postgres");
         return new PostgreSQLContainer(image);
     }
 }

@@ -2,11 +2,15 @@ package com.metroticket_api;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.Map;
 
 import org.flywaydb.core.Flyway;
@@ -17,18 +21,15 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 class DemoProductDataMigrationTest {
 
     @Test
-    void migrationCreatesDemoAccountsAndSeedsConsistentDemoData() throws SQLException {
+    void demoSeedAppliesOnTopOfMigrationsWithConsistentData() throws SQLException, IOException {
         try (PostgreSQLContainer postgres = TestPostgresContainer.create()) {
             postgres.start();
-            migrate(postgres, "19", Map.of(
-                    "admin-email", "",
-                    "demoProductData", "false",
-                    "demoProfile", ""));
+            migrate(postgres, null, Map.of("admin-email", ""));
 
-            migrate(postgres, null, Map.of(
-                    "admin-email", "",
-                    "demoProductData", "true",
-                    "demoProfile", "dev"));
+            // Dữ liệu demo không còn nằm trong Flyway: chạy seed SQL thủ công như hướng dẫn trong file seed.
+            try (Connection connection = connection(postgres); Statement statement = connection.createStatement()) {
+                statement.execute(Files.readString(Path.of("seed/metro-demo-seed.sql")));
+            }
 
             try (Connection connection = connection(postgres)) {
                 assertThat(count(connection, "select count(*) from app_user where email like '%@metroticket.test'"))
@@ -92,13 +93,10 @@ class DemoProductDataMigrationTest {
     }
 
     @Test
-    void migrationSkipsDemoDataOutsideLocalAndDevProfiles() throws SQLException {
+    void flywayMigrationsNeverCreateDemoData() throws SQLException {
         try (PostgreSQLContainer postgres = TestPostgresContainer.create()) {
             postgres.start();
-            migrate(postgres, null, Map.of(
-                    "admin-email", "",
-                    "demoProductData", "true",
-                    "demoProfile", "prod"));
+            migrate(postgres, null, Map.of("admin-email", ""));
 
             try (Connection connection = connection(postgres)) {
                 assertThat(count(connection, "select count(*) from app_user where email like '%@metroticket.test'"))

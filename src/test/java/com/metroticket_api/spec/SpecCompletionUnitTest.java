@@ -85,9 +85,10 @@ class SpecCompletionUnitTest {
         stubRepositories();
         when(tools.execute(eq("find_place_and_nearest_stations"), any(), eq(user))).thenReturn(Map.of(
                 "result", Map.of("status", "CLARIFICATION_REQUIRED", "choices", List.of(
-                        Map.of("address", "Landmark 81, Bình Thạnh",
+                        Map.of("address", "Landmark 81, Bình Thạnh", "latitude", 10.795, "longitude", 106.722,
                                 "nearestStations", List.of(Map.of("name", "Tân Cảng", "distanceMeters", 650))),
-                        Map.of("address", "Central Park, Quận 7", "nearestStations", List.of())))));
+                        Map.of("address", "Central Park, Quận 7", "latitude", 10.731, "longitude", 106.718,
+                                "nearestStations", List.of())))));
         when(gemini.generate(any(), any(), any())).thenReturn(content(
                 "{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"name\":\"find_place_and_nearest_stations\",\"args\":{\"place_name\":\"Central Park\"}}}]}"));
 
