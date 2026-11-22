@@ -10,9 +10,6 @@ permissions:
   contents: read
   packages: write
 
-env:
-  IMAGE: ghcr.io/<owner-viet-thuong>/metroticket-api
-
 jobs:
   publish:
     if: >-
@@ -23,6 +20,10 @@ jobs:
       - uses: actions/checkout@v5
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
+
+      # GHCR yêu cầu tên image viết thường; lấy theo chủ repo để không phải sửa tay.
+      - name: Xác định tên image
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/metroticket-api" >> "$GITHUB_ENV"
 
       - uses: docker/setup-qemu-action@v3
 

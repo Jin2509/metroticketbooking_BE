@@ -145,10 +145,10 @@ public class ChatbotService {
                         String name = part.path("functionCall").path("name").asString("");
                         called.add(name);
                         Map<String, Object> toolResponse = tools.execute(name, part.path("functionCall").path("args"), userId);
-                        String clarification = clarificationForPlace(name, toolResponse);
-                        if (clarification != null) {
-                            savePendingPlaceResolution(session, question, toolResponse);
-                            return clarification;
+                        List<Map<?, ?>> choices = placeChoicesNeedingClarification(name, toolResponse);
+                        if (!choices.isEmpty()) {
+                            savePendingPlaceResolution(session, question, choices);
+                            return clarificationForPlace(choices);
                         }
                         responses.add(Map.of("functionResponse", Map.of("name", name, "response", toolResponse)));
                     } else if (part.has("text")) {
@@ -162,6 +162,9 @@ public class ChatbotService {
             }
         } catch (GeminiChatClient.ChatException e) {
             return fallback(knowledge, "gemini_failure");
+        } catch (RuntimeException e) {
+            log.error("Unexpected chatbot failure for session {}", session.getId(), e);
+            return fallback(knowledge, "unexpected_error");
         }
         return fallback(knowledge, "tool_round_limit");
     }
@@ -171,20 +174,11 @@ public class ChatbotService {
         return knowledge.isEmpty() ? UNAVAILABLE : knowledge.get(0).getAnswer();
     }
 
-    private void savePendingPlaceResolution(ChatSession session, String question, Map<String, Object> toolResponse) {
-        if (!(toolResponse.get("result") instanceof Map<?, ?> result)
-                || !(result.get("choices") instanceof List<?> choices)) {
-            return;
-        }
+    private void savePendingPlaceResolution(ChatSession session, String question, List<Map<?, ?>> choices) {
         List<PlaceCandidate> candidates = choices.stream()
-                .filter(Map.class::isInstance)
-                .map(Map.class::cast)
                 .map(ChatbotService::placeCandidate)
                 .flatMap(Optional::stream)
                 .toList();
-        if (candidates.isEmpty()) {
-            return;
-        }
         PendingPlaceResolution pending = new PendingPlaceResolution(
                 candidates, question, clock.instant().plus(PENDING_PLACE_TTL));
         try {
@@ -204,7 +198,10 @@ public class ChatbotService {
         if (expiresAt == null || !expiresAt.isAfter(clock.instant())) {
             session.clearPendingPlaceResolution();
             meters.counter("chatbot.place.confirmation", "result", "expired").increment();
-            return "Yêu cầu xác nhận địa danh đã hết hạn. Bạn vui lòng nhập lại địa danh cần tìm.";
+            // Chỉ báo hết hạn khi người dùng đang trả lời lựa chọn; câu hỏi mới vẫn được xử lý bình thường.
+            return choiceNumber(question).isPresent() || isAffirmative(question)
+                    ? "Yêu cầu xác nhận địa danh đã hết hạn. Bạn vui lòng nhập lại địa danh cần tìm."
+                    : null;
         }
 
         PendingPlaceResolution pending;
@@ -249,7 +246,13 @@ public class ChatbotService {
 
     private String selectedPlaceAnswer(ChatSession session, PlaceCandidate candidate) {
         session.clearPendingPlaceResolution();
-        Map<String, Object> resolved = tools.resolveSelectedPlace(candidate);
+        Map<String, Object> resolved;
+        try {
+            resolved = tools.resolveSelectedPlace(candidate);
+        } catch (RuntimeException exception) {
+            log.warn("Unable to resolve nearest stations for confirmed place in session {}", session.getId(), exception);
+            resolved = Map.of();
+        }
         if ("NO_NEARBY_STATION".equals(resolved.get("status"))) {
             return "Đã xác nhận địa điểm " + candidate.formatted()
                     + ", nhưng hiện không có ga metro đang hoạt động trong bán kính 5 km.";
@@ -305,7 +308,8 @@ public class ChatbotService {
     }
 
     private static String normalize(String value) {
-        String decomposed = Normalizer.normalize(value, Normalizer.Form.NFD)
+        // "đ/Đ" không tách dấu được bằng NFD nên phải đổi thủ công, nếu không "đúng" sẽ thành "ung".
+        String decomposed = Normalizer.normalize(value.replace('đ', 'd').replace('Đ', 'D'), Normalizer.Form.NFD)
                 .replaceAll("\\p{M}+", "")
                 .toLowerCase(Locale.ROOT);
         return decomposed.replaceAll("[^a-z0-9]+", " ").trim().replaceAll("\\s+", " ");
@@ -337,28 +341,37 @@ public class ChatbotService {
         return answer.toString();
     }
 
-    private static String clarificationForPlace(String toolName, Map<String, Object> toolResponse) {
+    /**
+     * Các lựa chọn hợp lệ (có tọa độ và tên/địa chỉ) khi geocoding mơ hồ. Danh sách này vừa dùng để hiển thị vừa
+     * dùng để lưu trạng thái chờ, nên số thứ tự người dùng thấy luôn khớp với địa danh được chọn.
+     */
+    static List<Map<?, ?>> placeChoicesNeedingClarification(String toolName, Map<String, Object> toolResponse) {
         if (!"find_place_and_nearest_stations".equals(toolName)
                 || !(toolResponse.get("result") instanceof Map<?, ?> result)
                 || !"CLARIFICATION_REQUIRED".equals(result.get("status"))
-                || !(result.get("choices") instanceof List<?> choices)
-                || choices.isEmpty()) {
-            return null;
+                || !(result.get("choices") instanceof List<?> choices)) {
+            return List.of();
         }
+        List<Map<?, ?>> valid = new ArrayList<>();
+        for (Object choice : choices) {
+            if (choice instanceof Map<?, ?> map && placeCandidate(map).isPresent()
+                    && (displayText(map.get("address")) != null || displayText(map.get("name")) != null)) {
+                valid.add(map);
+            }
+        }
+        return valid;
+    }
+
+    private static String clarificationForPlace(List<Map<?, ?>> choices) {
         String lead = choices.size() == 1
                 ? "Mình chưa xác định chắc địa danh. Bạn xác nhận địa điểm này nhé:"
                 : "Mình tìm thấy một số địa danh phù hợp. Bạn muốn nói đến địa điểm nào?";
         StringBuilder answer = new StringBuilder(lead);
         for (int i = 0; i < choices.size(); i++) {
-            if (!(choices.get(i) instanceof Map<?, ?> choice)) {
-                continue;
-            }
+            Map<?, ?> choice = choices.get(i);
             String address = displayText(choice.get("address"));
             if (address == null) {
                 address = displayText(choice.get("name"));
-            }
-            if (address == null) {
-                continue;
             }
             answer.append("\n").append(i + 1).append(". ").append(address);
             if (choice.get("nearestStations") instanceof List<?> stations
