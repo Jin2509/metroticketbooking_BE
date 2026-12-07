@@ -16,10 +16,15 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
 import com.metroticket_api.TestcontainersConfiguration;
+import com.metroticket_api.metro.station.StationRepository;
+import com.metroticket_api.external.bus.BusRouteDto;
+import com.metroticket_api.external.bus.BusService;
+import com.metroticket_api.external.bus.BusStopDto;
 import com.metroticket_api.user.User;
 import com.metroticket_api.user.UserRepository;
 import com.metroticket_api.user.UserStatus;
@@ -38,6 +43,8 @@ class SecurityRegressionHttpTest {
     @Autowired MockMvc mvc;
     @Autowired RoleAuthoritiesConverter converter;
     @Autowired UserRepository users;
+    @Autowired StationRepository stations;
+    @MockitoBean BusService buses;
 
     private RequestPostProcessor as(UUID subject, String... roles) {
         return jwt().jwt(j -> j.subject(subject.toString()).claim(TokenService.ROLES_CLAIM, List.of(roles)))
@@ -114,6 +121,57 @@ class SecurityRegressionHttpTest {
         mvc.perform(get("/api/v1/stations/1/facilities").param("radiusMeters", "1000000")
                         .with(as(UUID.randomUUID(), "PASSENGER")))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void forecastEndpointsRequireAuthenticationAndReturnTheMobileContract() throws Exception {
+        mvc.perform(get("/api/v1/stations/forecast/now"))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/v1/stations/forecast/now").with(as(realUser(), "PASSENGER")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].stationId").isNotEmpty())
+                .andExpect(jsonPath("$[0].level").isNotEmpty());
+
+        Long stationId = stations.findAll().get(0).getId();
+        mvc.perform(get("/api/v1/stations/" + stationId + "/forecast")
+                        .param("date", "2026-11-25").with(as(realUser(), "PASSENGER")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.stationId").value(stationId.toString()))
+                .andExpect(jsonPath("$.source").value("RULE"))
+                .andExpect(jsonPath("$.crowd[0].hour").isNumber())
+                .andExpect(jsonPath("$.roadTraffic.level").isNotEmpty())
+                .andExpect(jsonPath("$.peakWindows").isArray());
+        mvc.perform(get("/api/v1/stations/999999999/forecast").with(as(realUser(), "PASSENGER")))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void busEndpointsRequireAuthenticationAndReturnProviderResults() throws Exception {
+        Long stationId = stations.findAll().get(0).getId();
+        BusStopDto stop = new BusStopDto("stop-1", "Bến Thành", new java.math.BigDecimal("10.77"),
+                new java.math.BigDecimal("106.69"), 25.0, "01", "Tuyến 01", 5);
+        org.mockito.Mockito.when(buses.getRoutes()).thenReturn(List.of(new BusRouteDto("01", "Tuyến 01", null)));
+        org.mockito.Mockito.when(buses.getNearbyStops(
+                org.mockito.ArgumentMatchers.any(java.math.BigDecimal.class),
+                org.mockito.ArgumentMatchers.any(java.math.BigDecimal.class),
+                org.mockito.ArgumentMatchers.eq(1.0),
+                org.mockito.ArgumentMatchers.eq(10))).thenReturn(List.of(stop));
+        org.mockito.Mockito.when(buses.getNearbyStops(
+                org.mockito.ArgumentMatchers.eq(stationId),
+                org.mockito.ArgumentMatchers.eq(1.0),
+                org.mockito.ArgumentMatchers.eq(10))).thenReturn(List.of(stop));
+
+        mvc.perform(get("/api/v1/bus/routes")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/v1/bus/routes").with(as(realUser(), "PASSENGER")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].code").value("01"));
+        mvc.perform(get("/api/v1/bus/stops/nearby").param("lat", "10.77").param("lng", "106.69")
+                        .with(as(realUser(), "PASSENGER")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].stopId").value("stop-1"));
+        mvc.perform(get("/api/v1/stations/" + stationId + "/bus").with(as(realUser(), "PASSENGER")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].routeCode").value("01"));
     }
 
     @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;

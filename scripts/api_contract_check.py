@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Đối chiếu endpoint giữa BE (Spring) với web (TS) và mobile (Flutter).
 
-Chạy:  python3 scripts/api_contract_check.py [--web ../project1_metroticketbooking_UI] [--mobile ../metro-mobile-UI/metro_mobile]
+Chạy:  python3 scripts/api_contract_check.py [--web ../metrovn_fe] [--mobile ../metrobookingticket_mobile/metro_mobile]
 In ra: endpoint FE/mobile gọi nhưng BE không có, và endpoint BE chưa client nào dùng.
 Exit 1 nếu có endpoint client gọi mà BE không có.
 """
@@ -70,7 +70,11 @@ def resolve_consts(text: str, consts: dict[str, str]) -> str:
 def client_paths(root: Path, exts: tuple[str, ...], consts: dict[str, str]) -> dict[str, set[str]]:
     """Trả về {path chuẩn hoá: {file:line}} của mọi chuỗi trông như endpoint."""
     found: dict[str, set[str]] = {}
-    lit = re.compile(r"""[`'"]((?:\$\{?[A-Za-z_][A-Za-z0-9_]*\}?)?/(?:api|ws)?[^`'"\s]*)[`'"]""")
+    lit = re.compile(
+        r"`([^`]*)`|"
+        r"'((?:\\.|[^'\\]|\$\{[^}]*\})*)'|"
+        r'"((?:\\.|[^"\\]|\$\{[^}]*\})*)"'
+    )
     for f in root.rglob("*"):
         if f.suffix not in exts or any(p in f.parts for p in ("node_modules", "gen", "test", ".dart_tool", "build")):
             continue
@@ -91,12 +95,20 @@ def client_paths(root: Path, exts: tuple[str, ...], consts: dict[str, str]) -> d
         for i, line in enumerate(text.splitlines(), 1):
             if line.lstrip().startswith(("//", "*", "/*")):
                 continue
-            for m in lit.finditer(line):
-                if "${l[" in m.group(1) or m.group(1) in ("/ws/?$", "/$"):
+            scan_line = re.sub(
+                r'''\$\{[A-Za-z_]\w*\[\s*(['"])[^'"]+\1\s*\]\}''',
+                "{}",
+                line,
+            )
+            for m in lit.finditer(scan_line):
+                raw = next(group for group in m.groups() if group is not None)
+                if "${l[" in raw or raw in ("/ws/?$", "/$"):
                     continue  # path ghép từ biến map hoặc regex, kiểm tay
-                if "${action" in m.group(1) or m.group(1).rstrip("/").endswith("${path}"):
+                if "${action" in raw or raw.rstrip("/").endswith("${path}"):
                     continue  # đã xử lý ở helper phía trên
-                raw = resolve_consts(m.group(1), local)
+                raw = resolve_consts(raw, local)
+                if re.fullmatch(r"/api/v1(?:\$\w+)+", raw):
+                    continue  # không thể suy ra endpoint nếu còn biến ghép động
                 if not (raw.startswith("/api") or "/ws/" in raw):
                     # Đường dẫn tương đối nối sau _base, ví dụ '/me/tickets'
                     base = local.get("_base") if f.suffix == ".dart" else None
@@ -116,8 +128,8 @@ def matches(path: str, be_paths: set[str]) -> bool:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--web", default=str(ROOT.parent / "project1_metroticketbooking_UI"))
-    ap.add_argument("--mobile", default=str(ROOT.parent / "metro-mobile-UI/metro_mobile"))
+    ap.add_argument("--web", default=str(ROOT.parent / "metrovn_fe"))
+    ap.add_argument("--mobile", default=str(ROOT.parent / "metrobookingticket_mobile/metro_mobile"))
     a = ap.parse_args()
 
     be = be_endpoints()
@@ -133,7 +145,7 @@ def main() -> int:
     for name, paths in clients.items():
         print(f"== {name}: {len(paths)} path")
         for p in sorted(paths):
-            if p in ("/api/v1", "/api/auth", "/api/v1/{}", "/api/auth/{}", "/api/v1/admin", "/api/v1/reports"):
+            if p in ("/api/v1", "/api/auth", "/api/v1/{}", "/api/auth/{}", "/api/v1/admin", "/api/v1/reports", "/api/v1/me"):
                 continue  # hằng tiền tố, không phải endpoint
             if matches(p, be_paths):
                 used.add(p)
