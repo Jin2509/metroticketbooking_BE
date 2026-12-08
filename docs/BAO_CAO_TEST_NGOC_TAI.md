@@ -79,3 +79,21 @@ Các thay đổi pre-existing/ngoài phạm vi không được đưa vào commit
 3. Chạy backend Testcontainers/API flow trong môi trường có Docker hoặc xác nhận qua CI; làm mới JaCoCo execution data trước khi đánh giá coverage.
 4. Sau khi các lỗi phụ thuộc được xử lý, chạy lại full Mobile suite và các workflow CI trên PR.
 5. Chỉ push sau khi có xác nhận của người dùng.
+
+## Rà soát bổ sung các luồng vận hành (08/12/2026)
+
+Rà soát tĩnh thêm các luồng bản đồ/vận hành, thông báo, chatbot và thanh toán Mobile. Không sửa mã nguồn, không chạy kiểm thử runtime trong lượt rà soát này; các phát hiện dưới đây cần được xác nhận lại bằng kiểm thử tích hợp trước khi phát hành.
+
+1. **Chatbot có nguy cơ hiển thị giờ tàu theo UTC thay vì giờ Việt Nam.** Tool `get_next_trains` lấy `generatedAt` và `expectedDepartureAt` từ `Instant.toString()` (UTC, hậu tố `Z`), nhưng DTO kết quả không có trường múi giờ. Trong khi đó mô phỏng backend tính giờ vận hành theo `Asia/Ho_Chi_Minh`. Nếu chatbot nêu trực tiếp giờ từ timestamp UTC, giờ có thể lệch 7 tiếng. Liên quan: `src/main/java/com/metroticket_api/metro/train/TrainPositionService.java`, `src/main/java/com/metroticket_api/chatbot/ChatbotTools.java`.
+
+2. **Web chưa nhận vị trí tàu qua WebSocket.** Backend đã đăng ký `/ws/lines/{lineCode}/train-positions`, nhưng Web không có client kết nối; bản đồ hiện lấy vị trí từ mô phỏng frontend. Mô phỏng này tạo chuyến theo headway mà không dùng số tàu khai báo hoặc thời gian quay đầu, nên số lượng/vị trí hiển thị có thể khác mô phỏng backend và không phải dữ liệu live. Liên quan: `src/main/java/com/metroticket_api/metro/train/TrainPositionWebSocketConfig.java`, `metrovn_fe/src/pages/map/hooks/useMap.ts`, `metrovn_fe/src/lib/train-simulation.ts`.
+
+3. **Hành khách có thể không thấy thông báo vận hành trên bản đồ Web.** `useMap` chỉ bật truy vấn announcement khi người dùng có quyền quản lý hoặc duyệt; người dùng không có các quyền này không tải danh sách, dù backend trả announcement đã duyệt cho người không quản lý. Liên quan: `metrovn_fe/src/pages/map/hooks/useMap.ts`, `src/main/java/com/metroticket_api/metro/announcement/AnnouncementService.java`.
+
+4. **Bản đồ có thể tiếp tục mô phỏng cấu hình vận hành đã hết hạn.** Frontend chỉ lọc cấu hình theo `status === "ACTIVE"` và không kiểm tra `effectiveFrom`/`effectiveTo`. Backend lọc cả khoảng hiệu lực khi lấy cấu hình hiện hành; một cấu hình vẫn mang trạng thái ACTIVE sau khi hết hạn có thể khiến bản đồ tiếp tục hiển thị tàu không còn hoạt động. Liên quan: `metrovn_fe/src/pages/map/hooks/useMap.ts`, `src/main/java/com/metroticket_api/metro/operation/OperationConfigService.java`.
+
+5. **Giờ mô phỏng trên bản đồ phụ thuộc múi giờ của trình duyệt.** Frontend dùng `Date.getHours()` để đối chiếu với giờ chạy tuyến, còn backend chuyển thời điểm sang `Asia/Ho_Chi_Minh`. Máy người dùng đặt múi giờ khác UTC+7 có thể thấy mô phỏng sai giờ. Liên quan: `metrovn_fe/src/lib/train-simulation.ts`, `src/main/java/com/metroticket_api/metro/train/TrainPositionService.java`.
+
+6. **Lỗi truy vấn trạng thái thanh toán Mobile bị che khuất.** Polling bắt mọi lỗi rồi bỏ qua và tiếp tục thử lại định kỳ; nếu lỗi kéo dài, giao diện có thể tiếp tục chờ mà không báo rõ sự cố truy vấn trạng thái. Liên quan: `metrobookingticket_mobile/metro_mobile/lib/features/booking/data/repositories/booking_repository_impl.dart`.
+
+Các phát hiện này là kết quả đọc luồng mã nguồn, chưa được tái hiện bằng môi trường chạy. Chưa có thay đổi code hoặc commit sửa lỗi tương ứng.
