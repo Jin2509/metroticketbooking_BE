@@ -42,6 +42,8 @@ public class LoyaltyService {
             int pointsPerCheckIn) {
     }
 
+    static final String TRIP_REFERENCE = "GREEN_TRIP";
+
     private final LoyaltyAccountRepository accounts;
     private final LoyaltyTransactionRepository transactions;
     private final MembershipTierRepository tiers;
@@ -90,13 +92,34 @@ public class LoyaltyService {
         LoyaltyAccount account = lockAccount(userId);
         Instant now = clock.instant();
         Instant dayStart = LocalDate.ofInstant(now, VIETNAM).atStartOfDay(VIETNAM).toInstant();
-        if (transactions.countByUserIdAndTypeAndCreatedAtGreaterThanEqual(userId, Type.EARN, dayStart)
+        if (transactions.countByUserIdAndTypeAndValidationIdIsNotNullAndCreatedAtGreaterThanEqual(userId, Type.EARN, dayStart)
                 >= params.intValue(SystemParamKey.CPOINT_MAX_CHECKINS_PER_DAY)) {
             return;
         }
         account.earn(points, now);
         transactions.save(new LoyaltyTransaction(userId, validationId, null, null, Type.EARN, points,
                 account.getPointsBalance(), "Tích điểm khi check-in", now));
+        refreshTier(account, now);
+    }
+
+    /**
+     * Cộng điểm theo quãng đường cho một chuyến Hành trình xanh được tính. Gọi lại với cùng chuyến thì bỏ qua. Không
+     * tính vào giới hạn số lượt check-in mỗi ngày (chuyến đã có giới hạn riêng trong cấu hình Hành trình xanh).
+     */
+    @Transactional
+    public void earnForTrip(UUID userId, Long tripId, int points) {
+        if (points <= 0) {
+            return;
+        }
+        LoyaltyAccount account = lockAccount(userId);
+        String reference = String.valueOf(tripId);
+        if (transactions.existsByReferenceTypeAndReferenceIdAndType(TRIP_REFERENCE, reference, Type.EARN)) {
+            return;
+        }
+        Instant now = clock.instant();
+        account.earn(points, now);
+        transactions.save(new LoyaltyTransaction(userId, null, TRIP_REFERENCE, reference, Type.EARN, points,
+                account.getPointsBalance(), "Tích điểm Hành trình xanh", now));
         refreshTier(account, now);
     }
 

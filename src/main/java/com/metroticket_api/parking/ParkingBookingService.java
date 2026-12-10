@@ -3,6 +3,7 @@ package com.metroticket_api.parking;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.data.domain.Page;
@@ -16,6 +17,8 @@ import com.metroticket_api.audit.AuditLogService;
 import com.metroticket_api.metro.staff.StaffStationService;
 import com.metroticket_api.parking.ParkingBookingController.BookingResponse;
 import com.metroticket_api.parking.ParkingBookingController.CreateBookingRequest;
+import com.metroticket_api.parking.ParkingBookingController.ScanKind;
+import com.metroticket_api.parking.ParkingBookingController.ScanRequest;
 import com.metroticket_api.parking.ParkingBookingController.ScanResponse;
 import com.metroticket_api.payment.PaymentMethod;
 import com.metroticket_api.payment.PaymentOrder;
@@ -27,6 +30,7 @@ import com.metroticket_api.rbac.PermissionCodes;
 import com.metroticket_api.security.CurrentUser;
 import com.metroticket_api.system.SystemParamKey;
 import com.metroticket_api.system.SystemParamService;
+import com.metroticket_api.ticket.QrCodeRenderer;
 
 /**
  * Đặt chỗ gửi xe trả trước (UC14) và xác nhận gửi, lấy xe bằng QR (UC17). Phí tính theo lượt ngày và số đêm giống gửi xe
@@ -47,11 +51,13 @@ public class ParkingBookingService {
     private final PaymentProps paymentProps;
     private final SystemParamService params;
     private final AuditLogService audit;
+    private final ParkingService parking;
     private final Clock clock;
 
     public ParkingBookingService(ParkingBookingRepository bookings, ParkingLotRepository lots, ParkingRateRepository rates,
             ParkingSessionRepository sessions, StaffStationService staffStations, PaymentOrderService paymentOrders,
-            PaymentService payments, PaymentProps paymentProps, SystemParamService params, AuditLogService audit, Clock clock) {
+            PaymentService payments, PaymentProps paymentProps, SystemParamService params, AuditLogService audit,
+            ParkingService parking, Clock clock) {
         this.bookings = bookings;
         this.lots = lots;
         this.rates = rates;
@@ -62,6 +68,7 @@ public class ParkingBookingService {
         this.paymentProps = paymentProps;
         this.params = params;
         this.audit = audit;
+        this.parking = parking;
         this.clock = clock;
     }
 
@@ -125,12 +132,28 @@ public class ParkingBookingService {
                         : null));
     }
 
-    /** Quét lần đầu là xe vào, quét lần sau là xe ra. */
+    /** Giữ cho code/test cũ: quét không kèm biển số, phí quá giờ thu tiền mặt. */
     @Transactional
     public ScanResponse scan(String qrToken) {
-        ParkingBooking booking = bookings.findByQrTokenForUpdate(qrToken.trim())
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Lượt giữ xe không tồn tại"));
-        staffStations.requireOnDutyAt(booking.getLot().getStation().getId(), PermissionCodes.PARKING_MANAGE);
+        return scan(new ScanRequest(qrToken));
+    }
+
+    /**
+     * Quét lần đầu là xe vào, quét lần sau là xe ra. QR vé tháng cũng quét ở đây, cùng một thao tác. Quét lại ngay sau
+     * khi xe vào bị từ chối (chống quét trùng); khi cho xe ra, biển số nhân viên nhập (nếu có) phải khớp.
+     */
+    @Transactional
+    public ScanResponse scan(ScanRequest request) {
+        String token = request.qrToken().trim();
+        Optional<ParkingBooking> found = bookings.findByQrTokenForUpdate(token);
+        if (found.isEmpty()) {
+            return parking.scanMonthlyPass(token, request.plateNumber(), request.paymentMethod())
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                            "Mã QR không phải lượt đặt chỗ hay vé tháng gửi xe"));
+        }
+        ParkingBooking booking = found.get();
+        ParkingLot lot = booking.getLot();
+        staffStations.requireOnDutyAt(lot.getStation().getId(), PermissionCodes.PARKING_MANAGE);
         Instant now = clock.instant();
         UUID operator = CurrentUser.id();
         int overtime = 0;
@@ -139,22 +162,47 @@ public class ParkingBookingService {
                 if (now.isAfter(booking.getEndAt())) {
                     throw new ResponseStatusException(HttpStatus.CONFLICT, "Đăng ký gửi xe đã quá hạn");
                 }
+                if (lot.getStatus() != ParkingLotStatus.ACTIVE) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT, "Bãi xe đang " + lot.getStatus() + ", không nhận xe");
+                }
+                if (!ParkingFeeCalculator.isOpen(lot.getOpenTime(), lot.getCloseTime(), now)) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT,
+                            "Ngoài giờ nhận xe (" + lot.getOpenTime() + " – " + lot.getCloseTime() + ")");
+                }
                 booking.checkIn(now, operator);
             }
             case CHECKED_IN -> {
+                ParkingService.requireNotJustScanned(booking.getCheckinAt(), now);
+                ParkingService.requirePlateMatches(booking.getPlateNumber(), request.plateNumber());
                 overtime = overtimeFee(booking.getEndAt(), now, params.intValue(SystemParamKey.PARKING_OVERTIME_FEE_PER_HOUR));
                 booking.complete(now, operator, overtime);
                 if (overtime > 0) {
-                    // Nhân viên thu tiền mặt tại bãi nên ghi nhận luôn để báo cáo doanh thu khớp
+                    // Nhân viên thu tại bãi nên ghi nhận luôn để báo cáo doanh thu khớp
+                    PaymentMethod method = request.paymentMethod() == null ? PaymentMethod.CASH : request.paymentMethod();
                     payments.charge(booking.getUserId(), PaymentPurpose.PARKING_BOOKING, booking.getId().toString(), overtime,
-                            PaymentMethod.CASH);
+                            method);
                 }
             }
             default -> throw new ResponseStatusException(HttpStatus.CONFLICT, "Lượt giữ xe đang ở trạng thái " + booking.getStatus());
         }
         audit.log("PARKING_BOOKING_SCAN", "parking_booking", booking.getId(), "Trạng thái mới: " + booking.getStatus());
-        return new ScanResponse(booking.getBookingCode(), booking.getLot().getName(), booking.getVehicleType(),
-                booking.getPlateNumber(), booking.getStatus(), booking.getStartAt(), booking.getEndAt(), overtime);
+        return new ScanResponse(booking.getBookingCode(), lot.getName(), booking.getVehicleType(),
+                booking.getPlateNumber(), booking.getStatus(), booking.getStartAt(), booking.getEndAt(), overtime,
+                ScanKind.BOOKING);
+    }
+
+    /** Ảnh PNG QR của lượt đặt chỗ: chỉ chủ lượt, khi đã thanh toán và chưa lấy xe. */
+    @Transactional(readOnly = true)
+    public byte[] qrImage(UUID bookingId, int size) {
+        ParkingBooking booking = bookings.findById(bookingId)
+                .filter(b -> b.getUserId().equals(CurrentUser.id()))
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy lượt gửi xe"));
+        if (booking.getStatus() != ParkingBookingStatus.PAID && booking.getStatus() != ParkingBookingStatus.CHECKED_IN) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, booking.getStatus() == ParkingBookingStatus.PENDING_PAYMENT
+                    ? "Lượt gửi xe chưa được thanh toán, chưa có mã QR"
+                    : "Lượt gửi xe không còn sử dụng được (" + booking.getStatus() + ")");
+        }
+        return QrCodeRenderer.png(booking.getQrToken(), size);
     }
 
     static int overtimeFee(Instant endAt, Instant now, int feePerHour) {

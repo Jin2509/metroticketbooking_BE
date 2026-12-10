@@ -30,6 +30,9 @@ public class ParkingBookingPaymentFulfiller implements PaymentFulfiller {
         if (booking == null) {
             return "Không tìm thấy lượt đặt chỗ của đơn";
         }
+        if (booking.getPriceVnd() != order.getAmountVnd()) {
+            return "Số tiền đơn không khớp giá đặt chỗ";
+        }
         if (booking.getStatus() != ParkingBookingStatus.PENDING_PAYMENT) {
             return "Lượt đặt chỗ không ở trạng thái chờ thanh toán (" + booking.getStatus() + ")";
         }

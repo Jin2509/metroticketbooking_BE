@@ -79,7 +79,8 @@ public class ParkingDtos {
             @NotNull PaymentMethod paymentMethod) {
     }
 
-    public record MonthlyPassResponse(UUID id, String passCode, Long lotId, String lotCode, String lotName,
+    /** qrToken: nội dung QR cho nhân viên quét, chỉ có khi vé ACTIVE và còn hạn (chỉ trả cho chủ vé). */
+    public record MonthlyPassResponse(UUID id, String passCode, String qrToken, Long lotId, String lotCode, String lotName,
             VehicleType vehicleType, String plateNumber, int priceVnd, Instant validFrom, Instant validUntil,
             MonthlyPassStatus status, boolean validNow,
             com.metroticket_api.payment.PaymentOrderService.PaymentInstruction payment) {

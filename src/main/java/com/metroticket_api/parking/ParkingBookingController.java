@@ -11,18 +11,25 @@ import jakarta.validation.constraints.Size;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.web.PageableDefault;
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.metroticket_api.payment.PaymentMethod;
 import com.metroticket_api.payment.PaymentOrderService.PaymentInstruction;
+import com.metroticket_api.ticket.QrCodeRenderer;
 
+import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 
 @RestController
@@ -35,7 +42,21 @@ public class ParkingBookingController {
             @NotNull PaymentMethod paymentMethod) {
     }
 
-    public record ScanRequest(@NotBlank @Size(max = 64) String qrToken) {
+    /**
+     * qrToken: nội dung QR của lượt đặt chỗ hoặc vé tháng. Khi cho xe ra: plateNumber (nếu gửi) phải khớp biển số đã
+     * đăng ký; paymentMethod là cách thu phí quá giờ (mặc định tiền mặt, không nhận SEPAY_QR).
+     */
+    public record ScanRequest(@NotBlank @Size(max = 64) String qrToken, @Size(max = 20) String plateNumber,
+            PaymentMethod paymentMethod) {
+        public ScanRequest(String qrToken) {
+            this(qrToken, null, null);
+        }
+    }
+
+    /** Loại mã vừa quét, để app nhân viên hiển thị đúng. */
+    public enum ScanKind {
+        BOOKING,
+        MONTHLY_PASS
     }
 
     /** qrToken chỉ có khi lượt đã thanh toán; payment có khi lượt còn chờ thanh toán. */
@@ -50,9 +71,9 @@ public class ParkingBookingController {
         }
     }
 
-    /** overtimeFeeVnd > 0: nhân viên thu thêm khoản này tại bãi. */
+    /** overtimeFeeVnd > 0: nhân viên thu thêm khoản này tại bãi. bookingCode là mã đặt chỗ hoặc mã vé tháng. */
     public record ScanResponse(String bookingCode, String lotName, VehicleType vehicleType, String plateNumber,
-            ParkingBookingStatus status, Instant startAt, Instant endAt, int overtimeFeeVnd) {
+            ParkingBookingStatus status, Instant startAt, Instant endAt, int overtimeFeeVnd, ScanKind kind) {
     }
 
     private final ParkingBookingService service;
@@ -74,9 +95,22 @@ public class ParkingBookingController {
         return service.mine(pageable);
     }
 
+    @Operation(summary = "Ảnh mã QR của lượt đặt chỗ (PNG)",
+            description = "Chỉ chủ lượt, khi đã thanh toán và chưa lấy xe (PAID / CHECKED_IN). size: 128–1024 px.")
+    @PreAuthorize("hasAuthority('PARKING_BUY')")
+    @GetMapping("/me/parking-bookings/{bookingId}/qr")
+    public ResponseEntity<byte[]> qr(@PathVariable UUID bookingId,
+            @RequestParam(defaultValue = "" + QrCodeRenderer.DEFAULT_SIZE) int size) {
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .contentType(MediaType.IMAGE_PNG)
+                .body(service.qrImage(bookingId, size));
+    }
+
+    @Operation(summary = "Quét QR gửi xe", description = "Nhận cả QR lượt đặt chỗ và QR vé tháng: lần đầu xe vào, lần sau xe ra.")
     @PreAuthorize("hasAnyAuthority('PARKING_OPERATE', 'PARKING_MANAGE')")
     @PostMapping("/parking/bookings/scan")
     public ScanResponse scan(@Valid @RequestBody ScanRequest request) {
-        return service.scan(request.qrToken());
+        return service.scan(request);
     }
 }

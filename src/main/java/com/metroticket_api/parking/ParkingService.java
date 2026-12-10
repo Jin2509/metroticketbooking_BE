@@ -17,6 +17,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import com.metroticket_api.audit.AuditLogService;
 import com.metroticket_api.metro.staff.StaffStationService;
 import com.metroticket_api.metro.station.Station;
 import com.metroticket_api.metro.station.StationRepository;
@@ -38,6 +39,7 @@ import com.metroticket_api.payment.PaymentPurpose;
 import com.metroticket_api.payment.PaymentService;
 import com.metroticket_api.rbac.PermissionCodes;
 import com.metroticket_api.security.CurrentUser;
+import com.metroticket_api.ticket.QrCodeRenderer;
 import com.metroticket_api.ticket.Ticket;
 import com.metroticket_api.ticket.TicketRepository;
 import com.metroticket_api.ticket.TicketValidationRepository;
@@ -52,8 +54,9 @@ import com.metroticket_api.ticket.TicketValidationRepository;
  *   <li><b>Xe ra</b>: đối chiếu biển số; phí = lượt ngày + số đêm × giá qua đêm. Vé tháng miễn phí trong thời hạn
  *       vé (quá hạn khi đang gửi thì tính phần vượt). Ưu đãi Park &amp; Ride: xuất trình vé Metro đã được soát
  *       thành công tại chính ga của bãi trong thời gian gửi xe → giảm theo % cấu hình.</li>
- *   <li><b>Vé tháng</b>: 30 ngày từ lúc mua; không trùng thời gian với vé khác cùng biển số tại bãi; số vé tháng
- *       còn hạn không vượt sức chứa của loại xe.</li>
+ *   <li><b>Vé tháng</b>: 30 ngày từ lúc tiền về; không trùng thời gian với vé khác cùng biển số tại bãi; số vé tháng
+ *       còn hạn hoặc đang chờ thanh toán không vượt sức chứa của loại xe. Vé 0 đ kích hoạt ngay. Nhân viên quét QR
+ *       vé tháng để cho xe vào / ra như đặt chỗ gửi xe.</li>
  * </ul>
  */
 @Service
@@ -62,6 +65,10 @@ public class ParkingService {
     static final Duration MONTHLY_PASS_DURATION = Duration.ofDays(30);
     /** Khách có thể quẹt vé vào ga ngay trước khi gửi xe (ví dụ gửi xe sau khi mua vé ở cổng). */
     static final Duration PARK_AND_RIDE_LOOKBACK = Duration.ofHours(2);
+    /** Sau khi xe vào, trong khoảng này quét lại QR sẽ bị từ chối thay vì cho xe ra. */
+    static final Duration RESCAN_GUARD = Duration.ofSeconds(60);
+    private static final java.time.format.DateTimeFormatter SCAN_TIME = java.time.format.DateTimeFormatter
+            .ofPattern("HH:mm:ss").withZone(java.time.ZoneId.of("Asia/Ho_Chi_Minh"));
 
     private final ParkingLotRepository lots;
     private final ParkingRateRepository rates;
@@ -75,13 +82,16 @@ public class ParkingService {
     private final PaymentOrderService paymentOrders;
     private final PaymentProps paymentProps;
     private final ParkingBookingRepository bookings;
+    private final AuditLogService audit;
     private final Clock clock;
 
     public ParkingService(ParkingLotRepository lots, ParkingRateRepository rates, ParkingSessionRepository sessions,
             ParkingMonthlyPassRepository passes, StationRepository stations, TicketRepository tickets,
             TicketValidationRepository validations, StaffStationService staffStations, PaymentService payments,
-            PaymentOrderService paymentOrders, PaymentProps paymentProps, ParkingBookingRepository bookings, Clock clock) {
+            PaymentOrderService paymentOrders, PaymentProps paymentProps, ParkingBookingRepository bookings,
+            AuditLogService audit, Clock clock) {
         this.bookings = bookings;
+        this.audit = audit;
         this.paymentOrders = paymentOrders;
         this.paymentProps = paymentProps;
         this.lots = lots;
@@ -172,6 +182,11 @@ public class ParkingService {
     public SessionResponse checkIn(CheckInRequest request) {
         ParkingLot lot = requireLot(request.lotId());
         staffStations.requireOnDutyAt(lot.getStation().getId(), PermissionCodes.PARKING_MANAGE);
+        return checkInAt(lot, request);
+    }
+
+    /** Nhận xe vào bãi; người gọi đã kiểm tra nhân viên đang trực tại ga của bãi. */
+    private SessionResponse checkInAt(ParkingLot lot, CheckInRequest request) {
         Instant now = clock.instant();
         if (lot.getStatus() != ParkingLotStatus.ACTIVE) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Bãi xe đang " + lot.getStatus() + ", không nhận xe");
@@ -303,14 +318,21 @@ public class ParkingService {
                         "Bãi không nhận loại xe " + request.vehicleType()));
         Instant now = clock.instant();
         Instant until = now.plus(MONTHLY_PASS_DURATION);
-        if (passes.countOverlapping(lot.getId(), plate, now, until) > 0) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "Xe này đã có vé tháng còn hạn tại bãi");
+        // Vé đang chờ thanh toán cũng giữ suất và giữ biển số, giống đặt chỗ gửi xe và mua vé
+        if (passes.countHoldingForPlate(lot.getId(), plate, now, until) > 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Xe này đã có vé tháng còn hạn hoặc đang chờ thanh toán tại bãi");
         }
-        if (passes.countActive(lot.getId(), request.vehicleType(), now) >= rate.getCapacity()) {
+        if (passes.countHolding(lot.getId(), request.vehicleType(), now) >= rate.getCapacity()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Bãi đã hết suất vé tháng cho " + request.vehicleType());
         }
         ParkingMonthlyPass pass = new ParkingMonthlyPass(userId, lot, request.vehicleType(), plate,
                 rate.getMonthlyPriceVnd(), now, until);
+        if (pass.getPriceVnd() == 0) {
+            // Bãi miễn phí vé tháng: không có gì để thanh toán, kích hoạt luôn
+            passes.save(pass);
+            return toPassResponse(pass, now);
+        }
         if (qr) {
             pass.awaitPayment();
             passes.save(pass);
@@ -321,6 +343,87 @@ public class ParkingService {
         passes.save(pass);
         payments.charge(userId, PaymentPurpose.PARKING_MONTHLY_PASS, pass.getId().toString(), pass.getPriceVnd(), method);
         return toPassResponse(pass, now);
+    }
+
+    /**
+     * Nhân viên quét QR vé tháng (nội dung là qrToken của vé): xe chưa gửi thì cho vào, đang gửi thì cho ra. Cùng thao
+     * tác quét như đặt chỗ gửi xe. Vé hết hạn khi đang gửi thì thu phần vượt tại bãi.
+     *
+     * @return rỗng nếu token không phải QR vé tháng
+     */
+    @Transactional
+    public Optional<ParkingBookingController.ScanResponse> scanMonthlyPass(String qrToken, String plateNumber,
+            PaymentMethod paymentMethod) {
+        Optional<ParkingMonthlyPass> found = passes.findByQrTokenForUpdate(qrToken.trim());
+        if (found.isEmpty()) {
+            return Optional.empty();
+        }
+        ParkingMonthlyPass pass = found.get();
+        ParkingLot lot = pass.getLot();
+        staffStations.requireOnDutyAt(lot.getStation().getId(), PermissionCodes.PARKING_MANAGE);
+        Optional<ParkingSession> parked = sessions.findParkedByMonthlyPassForUpdate(pass.getId());
+        ParkingBookingController.ScanResponse result;
+        if (parked.isEmpty()) {
+            checkInAt(lot, new CheckInRequest(lot.getId(), pass.getVehicleType(), pass.getPlateNumber(), pass.getPassCode()));
+            result = new ParkingBookingController.ScanResponse(pass.getPassCode(), lot.getName(), pass.getVehicleType(),
+                    pass.getPlateNumber(), ParkingBookingStatus.CHECKED_IN, pass.getValidFrom(), pass.getValidUntil(), 0,
+                    ParkingBookingController.ScanKind.MONTHLY_PASS);
+        } else {
+            ParkingSession session = parked.get();
+            Instant now = clock.instant();
+            requireNotJustScanned(session.getCheckInAt(), now);
+            requirePlateMatches(session.getPlateNumber(), plateNumber);
+            ParkingRate rate = rates.findByLotIdAndVehicleType(lot.getId(), session.getVehicleType())
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT, "Bãi chưa có bảng giá cho loại xe này"));
+            int fee = estimate(session, rate, now);
+            PaymentMethod method = null;
+            if (fee > 0) {
+                method = paymentMethod == null ? PaymentMethod.CASH : paymentMethod;
+                payments.charge(pass.getUserId(), PaymentPurpose.PARKING_SESSION, session.getId().toString(), fee, method);
+            }
+            session.complete(now, fee, 0, method, null, CurrentUser.optionalId().orElse(null));
+            result = new ParkingBookingController.ScanResponse(pass.getPassCode(), lot.getName(), pass.getVehicleType(),
+                    pass.getPlateNumber(), ParkingBookingStatus.COMPLETED, pass.getValidFrom(), pass.getValidUntil(), fee,
+                    ParkingBookingController.ScanKind.MONTHLY_PASS);
+        }
+        audit.log("PARKING_PASS_SCAN", "parking_monthly_pass", pass.getId(), "Trạng thái mới: " + result.status());
+        return Optional.of(result);
+    }
+
+    /** Ảnh PNG QR vé tháng: chỉ chủ vé, khi vé ACTIVE và còn hạn. */
+    @Transactional(readOnly = true)
+    public byte[] passQrImage(UUID passId, int size) {
+        ParkingMonthlyPass pass = passes.findById(passId)
+                .filter(p -> p.getUserId().equals(CurrentUser.id()))
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy vé tháng"));
+        Instant now = clock.instant();
+        if (pass.getStatus() != MonthlyPassStatus.ACTIVE || !now.isBefore(pass.getValidUntil())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, pass.getStatus() == MonthlyPassStatus.PENDING_PAYMENT
+                    ? "Vé tháng chưa được thanh toán, chưa có mã QR"
+                    : "Vé tháng không còn sử dụng được (" + pass.getStatus() + ")");
+        }
+        return QrCodeRenderer.png(pass.getQrToken(), size);
+    }
+
+    /**
+     * Chống quét trùng: quét 2 lần liên tiếp (camera bắt lại QR, bấm nhầm) không được biến thành "vào rồi ra ngay".
+     */
+    static void requireNotJustScanned(Instant checkedInAt, Instant now) {
+        if (checkedInAt != null && now.isBefore(checkedInAt.plus(RESCAN_GUARD))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Xe vừa vào bãi lúc "
+                    + SCAN_TIME.format(checkedInAt) + ". Nếu khách lấy xe, vui lòng quét lại sau "
+                    + RESCAN_GUARD.toSeconds() + " giây");
+        }
+    }
+
+    /** Nhân viên nhập biển số khi cho xe ra thì phải khớp biển số đã đăng ký. */
+    static void requirePlateMatches(String registered, String scanned) {
+        if (scanned == null || scanned.isBlank() || registered == null) {
+            return;
+        }
+        if (!registered.equals(PlateNumbers.normalize(scanned))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Biển số không khớp với biển số đã đăng ký (" + registered + ")");
+        }
     }
 
     @Transactional(readOnly = true)
@@ -420,7 +523,8 @@ public class ParkingService {
 
     private static MonthlyPassResponse toPassResponse(ParkingMonthlyPass p, Instant now,
             PaymentOrderService.PaymentInstruction payment) {
-        return new MonthlyPassResponse(p.getId(), p.getPassCode(), p.getLot().getId(), p.getLot().getCode(),
+        boolean usable = p.getStatus() == MonthlyPassStatus.ACTIVE && now.isBefore(p.getValidUntil());
+        return new MonthlyPassResponse(p.getId(), p.getPassCode(), usable ? p.getQrToken() : null, p.getLot().getId(), p.getLot().getCode(),
                 p.getLot().getName(), p.getVehicleType(), p.getPlateNumber(), p.getPriceVnd(), p.getValidFrom(),
                 p.getValidUntil(), p.getStatus(), p.isValidAt(now), payment);
     }

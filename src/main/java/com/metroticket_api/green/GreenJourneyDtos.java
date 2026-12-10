@@ -44,6 +44,11 @@ public class GreenJourneyDtos {
             BigDecimal treeYearsEquivalent) {
     }
 
+    public record RulesResponse(boolean enabled, int baselineGramsPerKm, int metroGramsPerKm, int pointsPerKm,
+            int minTripMinutes, int maxTripMinutes, int maxCountedTripsPerDay, int pointsPerCheckIn,
+            int maxDiscountVnd) {
+    }
+
     public record SettingsResponse(boolean enabled, int baselineGramsPerKm, int metroGramsPerKm, int pointsPerKm,
             int minTripMinutes, int maxTripMinutes, int maxCountedTripsPerDay, int treeGramsPerYear, long version,
             Instant updatedAt) {

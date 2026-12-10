@@ -51,10 +51,15 @@ public class PaymentOrderService {
 
     private static final Logger log = LoggerFactory.getLogger(PaymentOrderService.class);
     static final int CODE_SUFFIX_LENGTH = 8;
+    static final long JOB_LOCK_EXPIRE_ORDERS = 7_301L;
 
+    /**
+     * {@code purpose} + {@code referenceId}: đơn này trả cho vé, lượt đặt chỗ hay vé tháng gửi xe nào, để app mở đúng
+     * màn sau khi thanh toán xong (kể cả khi mở lại app giữa chừng).
+     */
     public record PaymentInstruction(String orderCode, int amountVnd, PaymentOrderStatus status, Instant expiresAt,
             String bank, String accountNumber, String accountHolder, String transferContent, String qrImageUrl,
-            Instant paidAt) {
+            Instant paidAt, PaymentPurpose purpose, String referenceId) {
     }
 
     private final PaymentOrderRepository orders;
@@ -113,7 +118,8 @@ public class PaymentOrderService {
                 + "&des=" + encode(order.getOrderCode());
         return new PaymentInstruction(order.getOrderCode(), order.getAmountVnd(), order.getStatus(),
                 order.getExpiresAt(), sepay.bank(), sepay.accountNumber(), sepay.accountHolder(), order.getOrderCode(),
-                order.getStatus() == PaymentOrderStatus.PENDING ? url : null, order.getPaidAt());
+                order.getStatus() == PaymentOrderStatus.PENDING ? url : null, order.getPaidAt(), order.getPurpose(),
+                order.getReferenceId());
     }
 
     @Transactional(readOnly = true)
@@ -168,16 +174,25 @@ public class PaymentOrderService {
         long amount = payload.transferAmount();
 
         if (order.getStatus() != PaymentOrderStatus.PENDING) {
-            tx.resolve(SepayResult.NEEDS_REFUND, order.getId(), switch (order.getStatus()) {
+            String reason = switch (order.getStatus()) {
                 case PAID -> "Đơn đã được thanh toán trước đó (chuyển trùng)";
                 case EXPIRED -> "Tiền về sau khi đơn đã hết hạn";
                 default -> "Đơn đã bị khách huỷ";
-            });
+            };
+            tx.resolve(SepayResult.NEEDS_REFUND, order.getId(), reason);
+            // Khách đã mất tiền mà không nhận được gì: báo để khách biết tiền sẽ được hoàn
+            notifyPayment(order, "Đã nhận " + amount + " đ, đang chờ hoàn tiền", "Đơn " + order.getOrderCode() + ": "
+                    + reason.toLowerCase(Locale.ROOT) + ". Bộ phận hỗ trợ sẽ hoàn lại khoản này cho bạn.",
+                    "PAYMENT_REFUND:" + payload.id() + ":", true);
             return tx.getResult();
         }
         if (amount != order.getAmountVnd()) {
             tx.resolve(SepayResult.AMOUNT_MISMATCH, order.getId(),
                     "Chuyển " + amount + " đ, cần " + order.getAmountVnd() + " đ");
+            notifyPayment(order, "Số tiền chuyển khoản không khớp", "Đơn " + order.getOrderCode() + " cần "
+                    + order.getAmountVnd() + " đ nhưng nhận được " + amount
+                    + " đ nên chưa được kích hoạt. Vui lòng liên hệ bộ phận hỗ trợ để được xử lý.",
+                    "PAYMENT_MISMATCH:" + payload.id() + ":", true);
             return tx.getResult();
         }
 
@@ -185,7 +200,14 @@ public class PaymentOrderService {
         order.markPaid(paid, payload.id(), now);
         payments.recordSepay(order.getUserId(), order.getPurpose(), order.getReferenceId(), paid, payload.id(),
                 payload.referenceCode());
-        String failure = fulfiller(order).fulfil(order, now);
+        String failure;
+        try {
+            failure = fulfiller(order).fulfil(order, now);
+        } catch (RuntimeException e) {
+            // Không để exception rollback cả bản ghi giao dịch: SePay sẽ gửi lại mãi mà tiền khách không được ghi nhận
+            log.error("SePay {}: lỗi khi kích hoạt đơn {}", payload.id(), order.getOrderCode(), e);
+            failure = "Lỗi hệ thống khi kích hoạt (" + e.getClass().getSimpleName() + ")";
+        }
         if (failure != null) {
             payments.refundAll(order.getPurpose(), order.getReferenceId());
             tx.resolve(SepayResult.NEEDS_REFUND, order.getId(), failure);
@@ -226,6 +248,9 @@ public class PaymentOrderService {
     @Scheduled(fixedDelayString = "${app.payment.expiry-job-interval:1m}", initialDelayString = "${app.payment.expiry-job-interval:1m}")
     @Transactional
     public void expireOrders() {
+        if (!orders.tryJobLock(JOB_LOCK_EXPIRE_ORDERS)) {
+            return; // instance khác đang chạy
+        }
         List<PaymentOrder> expired = orders.findExpiredPendingForUpdate(clock.instant());
         for (PaymentOrder order : expired) {
             order.expire();

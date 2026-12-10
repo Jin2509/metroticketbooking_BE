@@ -27,6 +27,9 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import com.metroticket_api.green.GreenJourneyDtos.RulesResponse;
+import com.metroticket_api.system.SystemParamKey;
+import com.metroticket_api.system.SystemParamService;
 import com.metroticket_api.green.GreenJourneyDtos.LeaderboardEntry;
 import com.metroticket_api.green.GreenJourneyDtos.LeaderboardResponse;
 import com.metroticket_api.green.GreenJourneyDtos.LevelInfo;
@@ -66,6 +69,12 @@ public class GreenJourneyService {
     private final MapService mapService;
     private final UserRepository users;
     private final Clock clock;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.context.ApplicationEventPublisher events;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private SystemParamService params;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.metroticket_api.notification.NotificationDispatcher notifier;
 
@@ -101,8 +110,11 @@ public class GreenJourneyService {
             Calculation c = calculate(settings, entry.getId().equals(exit.getId()), distance,
                     Duration.between(entryAt, exitAt), countedToday);
             long before = c.counted() ? trips.totalsFor(userId, Instant.EPOCH).getCo2Grams() : 0;
-            trips.save(new GreenTrip(userId, ticketId, entry, exit, entryAt, exitAt, c.distanceKm(), c.co2Grams(),
-                    c.points(), c.counted(), c.reason(), clock.instant()));
+            GreenTrip trip = trips.save(new GreenTrip(userId, ticketId, entry, exit, entryAt, exitAt, c.distanceKm(),
+                    c.co2Grams(), c.points(), c.counted(), c.reason(), clock.instant()));
+            if (c.counted() && c.points() > 0) {
+                events.publishEvent(new TripRewarded(userId, trip.getId(), c.points()));
+            }
             GreenLevel was = GreenLevel.of(before);
             GreenLevel now = GreenLevel.of(before + c.co2Grams());
             if (c.counted() && now != was && notifier != null) {
@@ -139,6 +151,16 @@ public class GreenJourneyService {
                 .setScale(0, RoundingMode.HALF_UP).intValueExact();
         int points = km.multiply(BigDecimal.valueOf(s.getPointsPerKm())).setScale(0, RoundingMode.DOWN).intValueExact();
         return new Calculation(km, saved, points, true, null);
+    }
+
+    /** Quy tắc tích và dùng điểm cho hành khách: app, web cùng đọc để không lệch nhau. */
+    @Transactional(readOnly = true)
+    public RulesResponse rules() {
+        GreenJourneySettings s = settingsRepository.current();
+        return new RulesResponse(s.isEnabled(), s.getBaselineGramsPerKm(), s.getMetroGramsPerKm(), s.getPointsPerKm(),
+                s.getMinTripMinutes(), s.getMaxTripMinutes(), s.getMaxCountedTripsPerDay(),
+                params.intValue(SystemParamKey.CPOINT_PER_CHECKIN),
+                params.intValue(SystemParamKey.CPOINT_MAX_DISCOUNT_VND));
     }
 
     @Transactional(readOnly = true)

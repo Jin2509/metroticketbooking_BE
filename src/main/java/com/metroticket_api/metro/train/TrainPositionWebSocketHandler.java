@@ -15,6 +15,7 @@ import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
+import org.springframework.web.socket.handler.ConcurrentWebSocketSessionDecorator;
 import org.springframework.web.socket.handler.TextWebSocketHandler;
 
 import com.metroticket_api.metro.line.MetroLine;
@@ -33,6 +34,9 @@ public class TrainPositionWebSocketHandler extends TextWebSocketHandler {
     private final ObjectMapper objectMapper;
     /** Giới hạn kết nối ẩn danh đồng thời (endpoint công khai). */
     static final int MAX_SESSIONS = 2_000;
+    /** Một lần gửi tối đa 2 giây / đệm 256 KB cho mỗi kết nối, quá thì đóng kết nối chậm thay vì làm trễ cả tuyến. */
+    static final int SEND_TIME_LIMIT_MS = 2_000;
+    static final int SEND_BUFFER_LIMIT = 256 * 1024;
     private final Map<String, Subscription> subscriptions = new ConcurrentHashMap<>();
 
     public TrainPositionWebSocketHandler(MetroLineRepository lines, TrainPositionService positions,
@@ -63,9 +67,11 @@ public class TrainPositionWebSocketHandler extends TextWebSocketHandler {
         try {
             MetroLine line = lines.findByCode(lineCode)
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy tuyến"));
-            Subscription subscription = new Subscription(session, line.getId(), line.getCode());
+            // Decorator: gửi không chặn luồng scheduler khi client mạng chậm; quá giới hạn thì đóng kết nối đó
+            WebSocketSession safe = new ConcurrentWebSocketSessionDecorator(session, SEND_TIME_LIMIT_MS, SEND_BUFFER_LIMIT);
+            Subscription subscription = new Subscription(safe, line.getId(), line.getCode());
             subscriptions.put(session.getId(), subscription);
-            sendSnapshot(session, subscription);
+            sendSnapshot(safe, subscription);
         } catch (ResponseStatusException exception) {
             closeWithError(session, exception.getStatusCode().value(), exception.getReason());
         } catch (IOException exception) {
@@ -117,9 +123,11 @@ public class TrainPositionWebSocketHandler extends TextWebSocketHandler {
             for (Subscription sub : line.getValue()) {
                 try {
                     send(sub.session(), json);
-                } catch (IOException exception) {
+                } catch (IOException | RuntimeException exception) {
+                    // RuntimeException: SessionLimitExceededException khi client không nhận kịp (decorator tự đóng kết nối)
                     subscriptions.remove(sub.session().getId());
-                    logger.warn("Could not send train positions to session {}", sub.session().getId(), exception);
+                    logger.warn("Could not send train positions to session {}: {}", sub.session().getId(),
+                            exception.getMessage());
                 }
             }
         }

@@ -53,6 +53,8 @@ import com.metroticket_api.ticket.TicketDtos.ValidationResponse;
 @Service
 public class TicketService {
 
+    static final long JOB_LOCK_EXPIRE_TICKETS = 7_302L;
+
     private static final Logger log = LoggerFactory.getLogger(TicketService.class);
     /** Vé đã quẹt vào nhưng không quẹt ra: sau mốc này kể từ hạn dùng thì chuyển EXPIRED. */
     static final Duration STUCK_IN_USE_GRACE = Duration.ofHours(24);
@@ -251,6 +253,9 @@ public class TicketService {
     @Scheduled(fixedDelayString = "${app.ticket.expiry-job-interval:10m}", initialDelayString = "${app.ticket.expiry-job-interval:10m}")
     @Transactional
     public void expireTickets() {
+        if (!tickets.tryJobLock(JOB_LOCK_EXPIRE_TICKETS)) {
+            return; // instance khác đang chạy
+        }
         Instant now = clock.instant();
         int unused = tickets.expireUnused(now);
         int stuck = tickets.expireStuckInUse(now.minus(STUCK_IN_USE_GRACE));
@@ -272,9 +277,13 @@ public class TicketService {
             case MONTH -> today.plusMonths((long) product.getDurationValue() * periods);
         };
         if (end.isAfter(student.validUntil().plusDays(1))) {
-            long maxPeriods = product.getDurationUnit() == DurationUnit.MONTH
-                    ? java.time.temporal.ChronoUnit.MONTHS.between(today, student.validUntil().plusDays(1)) / product.getDurationValue()
-                    : 0;
+            java.time.LocalDate limit = student.validUntil().plusDays(1);
+            long units = switch (product.getDurationUnit()) {
+                case DAY -> java.time.temporal.ChronoUnit.DAYS.between(today, limit);
+                case WEEK -> java.time.temporal.ChronoUnit.WEEKS.between(today, limit);
+                case MONTH -> java.time.temporal.ChronoUnit.MONTHS.between(today, limit);
+            };
+            long maxPeriods = units / product.getDurationValue();
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Ưu đãi sinh viên còn đến "
                     + student.validUntil() + ", chỉ mua giá sinh viên tối đa " + Math.max(0, maxPeriods)
                     + " kỳ; hoặc chọn mua giá thường (studentDiscount=false)");

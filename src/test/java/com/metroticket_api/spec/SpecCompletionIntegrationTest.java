@@ -48,11 +48,13 @@ import com.metroticket_api.metro.staff.StaffStationService;
 import com.metroticket_api.metro.map.MapService;
 import com.metroticket_api.metro.station.Station;
 import com.metroticket_api.metro.station.StationRepository;
+import com.metroticket_api.parking.ParkingBookingController;
 import com.metroticket_api.parking.ParkingBookingController.BookingResponse;
 import com.metroticket_api.parking.ParkingBookingController.CreateBookingRequest;
 import com.metroticket_api.parking.ParkingBookingPaymentFulfiller;
 import com.metroticket_api.parking.ParkingBookingService;
 import com.metroticket_api.parking.ParkingBookingStatus;
+import com.metroticket_api.parking.MonthlyPassStatus;
 import com.metroticket_api.parking.ParkingDtos.CreateLotRequest;
 import com.metroticket_api.parking.ParkingDtos.UpsertRateRequest;
 import com.metroticket_api.parking.ParkingPassPaymentFulfiller;
@@ -60,6 +62,7 @@ import com.metroticket_api.parking.ParkingService;
 import com.metroticket_api.parking.VehicleType;
 import com.metroticket_api.payment.PaymentMethod;
 import com.metroticket_api.payment.PaymentOrderService;
+import com.metroticket_api.payment.PaymentPurpose;
 import com.metroticket_api.payment.PaymentProps;
 import com.metroticket_api.payment.PaymentService;
 import com.metroticket_api.payment.ReconciliationService;
@@ -198,8 +201,8 @@ class SpecCompletionIntegrationTest {
     void rolesMatchTheRbacMatrix() {
         assertThat(permissionsOf("ACCOUNTANT")).contains("PAYMENT_MANAGE", "REPORT_VIEW", "REPORT_EXPORT")
                 .doesNotContain("REPORT_TRAFFIC_VIEW", "USER_MANAGE");
-        assertThat(permissionsOf("MANAGER")).contains("FARE_APPROVE", "INCIDENT_MANAGE", "REPORT_VIEW", "STUDENT_VERIFY")
-                .doesNotContain("REPORT_EXPORT", "REPORT_TRAFFIC_VIEW");
+        assertThat(permissionsOf("MANAGER")).contains("FARE_APPROVE", "INCIDENT_MANAGE", "REPORT_VIEW", "STUDENT_VERIFY",
+                "REPORT_TRAFFIC_VIEW", "REPORT_EXPORT").doesNotContain("USER_MANAGE", "SYSTEM_PARAM_MANAGE");
         assertThat(permissionsOf("ADMIN")).contains("SYSTEM_PARAM_MANAGE", "REPORT_TRAFFIC_VIEW", "CHATBOT_MANAGE")
                 .doesNotContain("FARE_APPROVE", "STUDENT_VERIFY");
         assertThat(permissionsOf("STAFF")).contains("INCIDENT_REPORT");
@@ -326,7 +329,11 @@ class SpecCompletionIntegrationTest {
 
         loginAs(newUser(), "PARKING_MANAGE", "PARKING_OPERATE");
         assertThat(bookings.scan(paid.qrToken()).status()).isEqualTo(ParkingBookingStatus.CHECKED_IN);
+        assertThatThrownBy(() -> bookings.scan(paid.qrToken())).as("quét trùng ngay sau khi xe vào")
+                .hasMessageContaining("vừa vào bãi");
         clock.advance(Duration.ofHours(9).plusMinutes(10)); // đăng ký 8 giờ, trễ 1 giờ 10 phút
+        assertThatThrownBy(() -> bookings.scan(new ParkingBookingController.ScanRequest(paid.qrToken(), "59A1-99999", null)))
+                .hasMessageContaining("Biển số không khớp");
         var out = bookings.scan(paid.qrToken());
         assertThat(out.status()).isEqualTo(ParkingBookingStatus.COMPLETED);
         assertThat(out.overtimeFeeVnd()).as("làm tròn lên 2 giờ").isEqualTo(10000);
@@ -347,6 +354,53 @@ class SpecCompletionIntegrationTest {
         clock.advance(Duration.ofHours(9));
         loginAs(newUser(), "PARKING_MANAGE", "PARKING_OPERATE");
         assertThatThrownBy(() -> bookings.scan(qr)).hasMessageContaining("quá hạn");
+    }
+
+    @Test
+    void monthlyPassFollowsTheSameFlowAsBookings() {
+        Long lotId = createLot(1);
+        loginAs(passenger, "PARKING_BUY");
+        var pass = buyPass(lotId, "59A1-33333");
+        assertThat(pass.status()).isEqualTo(MonthlyPassStatus.PENDING_PAYMENT);
+        assertThat(pass.payment().purpose()).isEqualTo(PaymentPurpose.PARKING_MONTHLY_PASS);
+        assertThat(pass.payment().referenceId()).isEqualTo(pass.id().toString());
+        assertThatThrownBy(() -> buyPass(lotId, "59A1-33333")).hasMessageContaining("đang chờ thanh toán");
+
+        // Vé đang chờ thanh toán giữ suất: người khác không trả tiền cho suất cuối được
+        loginAs(newUser(), "PARKING_BUY");
+        assertThatThrownBy(() -> buyPass(lotId, "59A1-44444")).hasMessageContaining("hết suất");
+
+        assertThat(pay(pass.payment().orderCode(), 100000)).isEqualTo(SepayResult.MATCHED);
+
+        // Nhân viên quét QR vé tháng như QR đặt chỗ: lần đầu xe vào, lần sau xe ra
+        loginAs(newUser(), "PARKING_MANAGE", "PARKING_OPERATE");
+        loginAs(passenger, "PARKING_BUY");
+        var active = parking.myPasses().get(0);
+        assertThat(active.qrToken()).as("vé đã thanh toán mới có QR").isNotNull().hasSize(43);
+        assertThat(parking.passQrImage(active.id(), 256)).startsWith((byte) 0x89, (byte) 'P', (byte) 'N', (byte) 'G');
+        loginAs(newUser(), "PARKING_MANAGE", "PARKING_OPERATE");
+        assertThatThrownBy(() -> bookings.scan(pass.passCode())).as("mã vé tháng ngắn không dùng làm QR")
+                .hasMessageContaining("không phải lượt đặt chỗ hay vé tháng");
+        var in = bookings.scan(active.qrToken());
+        assertThat(in.status()).isEqualTo(ParkingBookingStatus.CHECKED_IN);
+        assertThat(in.kind()).isEqualTo(ParkingBookingController.ScanKind.MONTHLY_PASS);
+        assertThat(in.plateNumber()).isEqualTo(pass.plateNumber());
+        assertThatThrownBy(() -> bookings.scan(active.qrToken())).hasMessageContaining("vừa vào bãi");
+        clock.advance(Duration.ofHours(30));
+        var out = bookings.scan(new ParkingBookingController.ScanRequest(active.qrToken(), pass.plateNumber(), null));
+        assertThat(out.status()).isEqualTo(ParkingBookingStatus.COMPLETED);
+        assertThat(out.overtimeFeeVnd()).as("còn hạn vé tháng thì không thu phí").isZero();
+    }
+
+    @Test
+    void freeMonthlyPassIsActivatedWithoutPaymentOrder() {
+        Long lotId = createLot(5);
+        loginAs(newUser(), "PARKING_MANAGE");
+        parking.upsertRate(lotId, VehicleType.MOTORBIKE, new UpsertRateRequest(5, 5000, 3000, 0, 0));
+        loginAs(passenger, "PARKING_BUY");
+        var pass = buyPass(lotId, "59A1-55555");
+        assertThat(pass.status()).isEqualTo(MonthlyPassStatus.ACTIVE);
+        assertThat(pass.payment()).isNull();
     }
 
     @Test
@@ -655,6 +709,11 @@ class SpecCompletionIntegrationTest {
                 LocalTime.of(0, 0), LocalTime.of(23, 59), null));
         parking.upsertRate(lot.id(), VehicleType.MOTORBIKE, new UpsertRateRequest(capacity, 5000, 3000, 100000, 0));
         return lot.id();
+    }
+
+    private com.metroticket_api.parking.ParkingDtos.MonthlyPassResponse buyPass(Long lotId, String plate) {
+        return parking.buyMonthlyPass(new com.metroticket_api.parking.ParkingDtos.BuyMonthlyPassRequest(lotId,
+                VehicleType.MOTORBIKE, plate, PaymentMethod.SEPAY_QR));
     }
 
     private BookingResponse book(Long lotId, String plate) {

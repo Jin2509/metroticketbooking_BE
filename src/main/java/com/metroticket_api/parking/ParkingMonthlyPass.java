@@ -27,6 +27,10 @@ public class ParkingMonthlyPass {
     @Column(name = "pass_code", nullable = false, unique = true, length = 20)
     private String passCode;
 
+    /** Nội dung QR: token 256-bit khó đoán, chỉ trả cho chủ vé khi vé còn dùng được. */
+    @Column(name = "qr_token", nullable = false, unique = true, length = 64)
+    private String qrToken;
+
     @Column(name = "user_id", nullable = false)
     private UUID userId;
 
@@ -67,6 +71,7 @@ public class ParkingMonthlyPass {
             Instant validFrom, Instant validUntil) {
         this.id = UUID.randomUUID();
         this.passCode = SecureCodes.humanCode("PM", 8);
+        this.qrToken = SecureCodes.qrToken();
         this.userId = userId;
         this.lot = lot;
         this.vehicleType = vehicleType;
@@ -109,6 +114,7 @@ public class ParkingMonthlyPass {
 
     public UUID getId() { return id; }
     public String getPassCode() { return passCode; }
+    public String getQrToken() { return qrToken; }
     public UUID getUserId() { return userId; }
     public ParkingLot getLot() { return lot; }
     public VehicleType getVehicleType() { return vehicleType; }
