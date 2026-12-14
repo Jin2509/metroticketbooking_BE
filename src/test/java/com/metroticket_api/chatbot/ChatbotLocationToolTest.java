@@ -58,7 +58,7 @@ class ChatbotLocationToolTest {
         GeoapifyGeocodingClient geocoding = mock(GeoapifyGeocodingClient.class);
         StationRepository stations = mock(StationRepository.class);
         when(geocoding.search("Park")).thenReturn(List.of(
-                place("Park", "Park, TP. Hồ Chí Minh", 10.0, 106.0, 0.62)));
+                place("Park", "Park, TP. Hồ Chí Minh", 10.0, 106.0, 0.4)));
 
         Map<?, ?> result = result(tool(geocoding, stations).execute(
                 "find_place_and_nearest_stations", args("Park"), null));

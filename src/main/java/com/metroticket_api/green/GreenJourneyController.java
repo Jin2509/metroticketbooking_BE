@@ -45,6 +45,12 @@ public class GreenJourneyController {
         return service.myTrips(pageable);
     }
 
+    @Operation(summary = "Quy tắc tích và dùng CPoint")
+    @GetMapping("/green-journey/rules")
+    public GreenJourneyDtos.RulesResponse rules() {
+        return service.rules();
+    }
+
     @Operation(summary = "Bảng xếp hạng tháng", description = "Cần đăng nhập; chỉ hiện tên viết tắt.")
     @GetMapping("/green-journey/leaderboard")
     public LeaderboardResponse leaderboard(@RequestParam(required = false) String month,

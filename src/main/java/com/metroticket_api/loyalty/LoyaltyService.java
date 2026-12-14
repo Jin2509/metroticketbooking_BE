@@ -39,8 +39,10 @@ public class LoyaltyService {
     }
 
     public record Summary(int pointsBalance, int lifetimePoints, TierView tier, TierView nextTier, int maxDiscountVnd,
-            int pointsPerCheckIn) {
+            int pointsPerCheckIn, int minDiscountVnd) {
     }
+
+    static final String TRIP_REFERENCE = "GREEN_TRIP";
 
     private final LoyaltyAccountRepository accounts;
     private final LoyaltyTransactionRepository transactions;
@@ -69,7 +71,8 @@ public class LoyaltyService {
         int lifetime = account == null ? 0 : account.getLifetimePoints();
         List<MembershipTier> active = activeTiers();
         return new Summary(balance, lifetime, TierView.of(tierFor(active, lifetime)), TierView.of(nextTier(active, lifetime)),
-                params.intValue(SystemParamKey.CPOINT_MAX_DISCOUNT_VND), params.intValue(SystemParamKey.CPOINT_PER_CHECKIN));
+                params.intValue(SystemParamKey.CPOINT_MAX_DISCOUNT_VND), params.intValue(SystemParamKey.CPOINT_PER_CHECKIN),
+                params.intValue(SystemParamKey.CPOINT_MIN_DISCOUNT_VND));
     }
 
     @Transactional(readOnly = true)
@@ -90,7 +93,7 @@ public class LoyaltyService {
         LoyaltyAccount account = lockAccount(userId);
         Instant now = clock.instant();
         Instant dayStart = LocalDate.ofInstant(now, VIETNAM).atStartOfDay(VIETNAM).toInstant();
-        if (transactions.countByUserIdAndTypeAndCreatedAtGreaterThanEqual(userId, Type.EARN, dayStart)
+        if (transactions.countByUserIdAndTypeAndValidationIdIsNotNullAndCreatedAtGreaterThanEqual(userId, Type.EARN, dayStart)
                 >= params.intValue(SystemParamKey.CPOINT_MAX_CHECKINS_PER_DAY)) {
             return;
         }
@@ -101,7 +104,29 @@ public class LoyaltyService {
     }
 
     /**
-     * Trừ điểm vào đơn trong transaction đặt vé.
+     * Cộng điểm theo quãng đường cho một chuyến Hành trình xanh được tính. Gọi lại với cùng chuyến thì bỏ qua. Không
+     * tính vào giới hạn số lượt check-in mỗi ngày (chuyến đã có giới hạn riêng trong cấu hình Hành trình xanh).
+     */
+    @Transactional
+    public void earnForTrip(UUID userId, Long tripId, int points) {
+        if (points <= 0) {
+            return;
+        }
+        LoyaltyAccount account = lockAccount(userId);
+        String reference = String.valueOf(tripId);
+        if (transactions.existsByReferenceTypeAndReferenceIdAndType(TRIP_REFERENCE, reference, Type.EARN)) {
+            return;
+        }
+        Instant now = clock.instant();
+        account.earn(points, now);
+        transactions.save(new LoyaltyTransaction(userId, null, TRIP_REFERENCE, reference, Type.EARN, points,
+                account.getPointsBalance(), "Tích điểm Hành trình xanh", now));
+        refreshTier(account, now);
+    }
+
+    /**
+     * Trừ điểm vào đơn trong transaction đặt vé. Đã dùng điểm thì phải giảm ít nhất
+     * {@link SystemParamKey#CPOINT_MIN_DISCOUNT_VND} đồng.
      *
      * @return số tiền được giảm (bằng số điểm); 0 nếu không dùng điểm
      */
@@ -109,6 +134,11 @@ public class LoyaltyService {
     public int redeem(UUID userId, int points, int amountVnd, String referenceType, String referenceId) {
         if (points <= 0) {
             return 0;
+        }
+        int minUsable = params.intValue(SystemParamKey.CPOINT_MIN_DISCOUNT_VND);
+        if (points < minUsable) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Dùng CPoint phải giảm từ " + minUsable + " đồng trở lên");
         }
         LoyaltyAccount account = lockAccount(userId);
         int maxUsable = Math.min(account.getPointsBalance(),

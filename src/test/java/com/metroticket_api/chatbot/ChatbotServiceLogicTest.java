@@ -22,6 +22,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import com.metroticket_api.external.MapItem;
 import com.metroticket_api.external.facility.GeoapifyGeocodingClient.PlaceCandidate;
 
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -153,6 +154,62 @@ class ChatbotServiceLogicTest {
         assertThat(answer.answer()).contains("Lựa chọn chưa hợp lệ").contains("1. Landmark 81, Bình Thạnh");
         assertThat(session.getPendingPlaceResolution()).isNotNull();
         verify(tools, never()).resolveSelectedPlace(any());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void selectingAPlaceContinuesTheOriginalQuestionWithTheConfirmedPlace() throws Exception {
+        PlaceCandidate place = new PlaceCandidate("Landmark 81", "Landmark 81, Bình Thạnh",
+                new BigDecimal("10.795"), new BigDecimal("106.722"), 0.4);
+        session.setPendingPlaceResolution(json.writeValueAsString(new PendingPlaceResolution(List.of(place),
+                "Đi từ Bến Thành đến Landmark 81 giá vé bao nhiêu?", NOW.plusSeconds(60), "Landmark 81", List.of())),
+                NOW.plusSeconds(60));
+        when(tools.resolveSelectedPlace(place)).thenReturn(Map.of(
+                "status", "RESOLVED",
+                "nearestStations", List.of(Map.of("name", "Tân Cảng", "distanceMeters", 650)),
+                ChatbotTools.MAP_ITEMS_KEY, List.of(MapItem.place("Landmark 81", "Landmark 81, Bình Thạnh",
+                        place.latitude(), place.longitude()))));
+        when(gemini.available()).thenReturn(true);
+        when(faqSearch.search(anyString())).thenReturn(List.of());
+        when(gemini.generate(anyString(), any(), any())).thenReturn(json.readTree("""
+                {"role":"model","parts":[{"text":"Từ Bến Thành đến Tân Cảng giá 9.000đ."}]}"""));
+
+        ChatbotService.Answer answer = chatbot.ask(userId, 12L, "1");
+
+        assertThat(answer.answer()).isEqualTo("Từ Bến Thành đến Tân Cảng giá 9.000đ.");
+        assertThat(answer.mapItems()).extracting(MapItem::type).containsExactly(MapItem.Type.PLACE);
+        org.mockito.ArgumentCaptor<List<Object>> contents = org.mockito.ArgumentCaptor.forClass(List.class);
+        verify(gemini).generate(anyString(), contents.capture(), any());
+        String prompt = String.valueOf(contents.getValue().get(contents.getValue().size() - 2));
+        assertThat(prompt).contains("Đi từ Bến Thành đến Landmark 81")
+                .contains("Người dùng đã xác nhận địa danh")
+                .contains("Tân Cảng")
+                .doesNotContain(ChatbotTools.MAP_ITEMS_KEY);
+        assertThat(session.getPendingPlaceResolution()).isNull();
+    }
+
+    @Test
+    void aNewQuestionMentioningTheCityDoesNotSelectAPendingPlace() {
+        PlaceCandidate place = new PlaceCandidate("Chợ Lớn", "Chợ Lớn, Quận 5, Hồ Chí Minh",
+                new BigDecimal("10.750"), new BigDecimal("106.660"), 0.4);
+        assertThat(ChatbotService.matchesCandidate("Hồ Chí Minh", place)).isFalse();
+        assertThat(ChatbotService.matchesCandidate("quận 5", place)).isFalse();
+        assertThat(ChatbotService.matchesCandidate("Chợ Lớn ở đâu?", place)).isFalse();
+        assertThat(ChatbotService.matchesCandidate("chọn Chợ Lớn", place)).isTrue();
+        assertThat(ChatbotService.matchesCandidate("cho lon", place)).isTrue();
+    }
+
+    @Test
+    void unrelatedFaqIsNotReturnedAsFallbackAnswer() {
+        ChatFaq faq = new ChatFaq("CARD", "Làm sao đăng ký vé sinh viên?", "Vào mục Sinh viên.", null, userId, NOW);
+        when(faqSearch.search(anyString())).thenReturn(List.of(faq));
+        when(gemini.available()).thenReturn(false);
+
+        ChatbotService.Answer answer = chatbot.ask(userId, 12L, "Tàu có chở xe đạp không");
+
+        assertThat(answer.answer()).startsWith(ChatbotService.UNAVAILABLE)
+                .contains("Làm sao đăng ký vé sinh viên?")
+                .doesNotContain("Vào mục Sinh viên.");
     }
 
     private static Map<String, Object> choice(String name, String address, double lat, double lon) {

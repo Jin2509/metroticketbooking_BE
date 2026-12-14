@@ -23,6 +23,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.metroticket_api.external.MapItem;
 import com.metroticket_api.security.CurrentUser;
 
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -38,10 +39,8 @@ public class ChatbotController {
     public record FeedbackRequest(@NotNull ChatMessage.Feedback feedback) {
     }
 
-    public record MessageView(Long id, ChatMessage.Sender sender, String content, ChatMessage.Feedback feedback, Instant createdAt) {
-        static MessageView of(ChatMessage m) {
-            return new MessageView(m.getId(), m.getSender(), m.getContent(), m.getFeedback(), m.getCreatedAt());
-        }
+    public record MessageView(Long id, ChatMessage.Sender sender, String content, ChatMessage.Feedback feedback,
+            Instant createdAt, List<MapItem> mapItems) {
     }
 
     public record FaqRequest(@NotBlank @Size(max = 30) String category, @NotBlank @Size(max = 1000) String question,
@@ -71,13 +70,18 @@ public class ChatbotController {
     @PreAuthorize("hasAuthority('CHATBOT_USE')")
     @GetMapping("/chatbot/sessions/{sessionId}/messages")
     public List<MessageView> history(@PathVariable Long sessionId) {
-        return chatbot.history(CurrentUser.id(), sessionId).stream().map(MessageView::of).toList();
+        return chatbot.history(CurrentUser.id(), sessionId).stream().map(this::view).toList();
     }
 
     @PreAuthorize("hasAuthority('CHATBOT_USE')")
     @PostMapping("/chatbot/messages/{messageId}/feedback")
     public MessageView feedback(@PathVariable Long messageId, @Valid @RequestBody FeedbackRequest request) {
-        return MessageView.of(chatbot.rate(CurrentUser.id(), messageId, request.feedback()));
+        return view(chatbot.rate(CurrentUser.id(), messageId, request.feedback()));
+    }
+
+    private MessageView view(ChatMessage m) {
+        return new MessageView(m.getId(), m.getSender(), m.getContent(), m.getFeedback(), m.getCreatedAt(),
+                chatbot.mapItemsOf(m));
     }
 
     @PreAuthorize("hasAuthority('CHATBOT_MANAGE')")

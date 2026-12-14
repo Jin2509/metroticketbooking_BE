@@ -189,7 +189,9 @@ public class StationService {
     }
 
     /**
-     * Xóa ga khỏi hệ thống. Ga đang thuộc một tuyến bất kỳ thì phải gỡ khỏi tuyến trước.
+     * Xoá cứng chỉ dành cho ga tạo nhầm. Ga đang thuộc tuyến thì phải gỡ khỏi tuyến trước.
+     * Ga đã phát sinh dữ liệu (vé, lượt quẹt, chuyến xanh, bãi xe, sự cố, thông báo, nhân viên đang trực)
+     * thì không xoá được: chuyển trạng thái INACTIVE để ngừng khai thác mà vẫn giữ lịch sử.
      */
     @Transactional
     public void delete(Long stationId) {
@@ -200,7 +202,26 @@ public class StationService {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "Ga đang thuộc ít nhất một tuyến, hãy gỡ ga khỏi tuyến trước khi xóa");
         }
+        StationRepository.StationUsage usage = stations.usageOf(stationId);
+        List<String> usages = new ArrayList<>();
+        addUsage(usages, usage.getTickets(), "vé");
+        addUsage(usages, usage.getValidations(), "lượt quẹt cổng");
+        addUsage(usages, usage.getTrips(), "chuyến Hành trình xanh");
+        addUsage(usages, usage.getLots(), "bãi xe");
+        addUsage(usages, usage.getIncidents(), "sự cố");
+        addUsage(usages, usage.getAnnouncements(), "thông báo");
+        addUsage(usages, usage.getStaff(), "nhân viên đang được phân công");
+        if (!usages.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Ga đã có " + String.join(", ", usages)
+                    + " nên không thể xoá. Hãy chuyển ga sang INACTIVE để ngừng khai thác mà vẫn giữ lịch sử");
+        }
         stations.deleteById(stationId);
+    }
+
+    private static void addUsage(List<String> usages, long count, String label) {
+        if (count > 0) {
+            usages.add(count + " " + label);
+        }
     }
 
     /**
@@ -411,6 +432,15 @@ public class StationService {
                 .filter(ls -> ls.getStation().getId().equals(stationId))
                 .findFirst()
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Ga không thuộc tuyến"));
+        // Điểm chuyển tuyến yêu cầu ga nằm trên cả 2 tuyến (xem validateTransfer); gỡ ga mà giữ điểm chuyển
+        // sẽ để lại dữ liệu sai cho bộ tìm đường.
+        long transfersHere = lineTransfers.findByStationId(stationId).stream()
+                .filter(t -> t.getFromLine().getId().equals(lineId) || t.getToLine().getId().equals(lineId))
+                .count();
+        if (transfersHere > 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Ga đang là điểm chuyển tuyến của tuyến này ("
+                    + transfersHere + " điểm chuyển), hãy xoá điểm chuyển tuyến trước khi gỡ ga");
+        }
         Map<Long, Long> previousBefore = previousStationMap(ordered);
 
         // Phải xóa và flush trước, nếu không Hibernate chạy UPDATE trước DELETE và đụng UNIQUE(line_id, station_order).

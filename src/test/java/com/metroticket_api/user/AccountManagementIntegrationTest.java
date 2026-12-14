@@ -235,6 +235,22 @@ class AccountManagementIntegrationTest {
         call(get("/api/me"), newAccess, null).andExpect(jsonPath("$.roles[0]").value("STAFF"));
     }
 
+    /** Mất quyền soát vé/trông xe thì phân công tại ga bị gỡ, không còn hiện trong danh sách nhân viên ga. */
+    @Test
+    void losingStationDutyRoleReleasesStationAssignments() throws Exception {
+        String admin = adminToken();
+        String id = userId(JsonPath.read(signUpAndLogin("duty@example.com"), "$.accessToken"));
+        call(put("/api/admin/users/" + id + "/roles"), admin, "{\"roles\":[\"STAFF\"]}").andExpect(status().isOk());
+        call(post("/api/v1/stations/1/staff"), admin, "{\"userId\":\"" + id + "\"}").andExpect(status().isCreated());
+        call(get("/api/v1/stations/1/staff"), admin, null)
+                .andExpect(jsonPath("$[?(@.userId == '" + id + "')]").isNotEmpty());
+
+        call(put("/api/admin/users/" + id + "/roles"), admin, "{\"roles\":[\"PASSENGER\"]}").andExpect(status().isOk());
+
+        call(get("/api/v1/stations/1/staff"), admin, null)
+                .andExpect(jsonPath("$[?(@.userId == '" + id + "')]").isEmpty());
+    }
+
     /** Người chỉ có USER_MANAGE không được leo lên ADMIN, nhưng vẫn quản lý được tài khoản thường. */
     @Test
     void userManagerCannotEscalateToAdmin() throws Exception {

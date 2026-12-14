@@ -1,6 +1,7 @@
 package com.metroticket_api.metro.train;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -141,6 +142,79 @@ class TrainPositionServiceTest {
         TrainPositionService service = new TrainPositionService(mock(OperationConfigRepository.class), lines,
                 mock(TrainRepository.class), mock(LineStationRepository.class), Clock.systemUTC());
         assertTrue(service.getPositions(1L).isEmpty());
+    }
+
+    // ===== Ca 05:30–05:40 (600s), chu kỳ 480s, 2 tàu cách nhau 240s. 05:30 giờ VN = 22:30Z hôm trước =====
+
+    @Test
+    void trainsLeaveTheDepotOneHeadwayApart() {
+        List<TrainPositionService.TrainPositionResponse> positions = simulateAt(120, train("TR-001"), train("TR-002"))
+                .getPositions(1L);
+
+        assertEquals(List.of("TR-001"), ids(positions));
+        assertEquals("RUNNING", positions.get(0).status());
+    }
+
+    @Test
+    void tripsStartedBeforeClosingAreFinishedThenTrainsReturnToDepot() {
+        List<TrainPositionService.TrainPositionResponse> finishing = simulateAt(700, train("TR-001"), train("TR-002"))
+                .getPositions(1L);
+        assertEquals(List.of("TR-001", "TR-002"), ids(finishing));
+        assertEquals("TURNAROUND", finishing.get(0).status());
+
+        TrainPositionService closed = simulateAt(730, train("TR-001"), train("TR-002"));
+        assertTrue(closed.getPositions(1L).isEmpty());
+        TrainPositionService.StationArrivalsResponse arrivals = closed.getArrivals("BTS-01", "ST002", 3);
+        assertFalse(arrivals.inService());
+        assertTrue(arrivals.arrivals().isEmpty());
+    }
+
+    @Test
+    void spareTrainTakesTheSlotOfABrokenOne() {
+        Train broken = train("TR-001");
+        when(broken.getStatus()).thenReturn(TrainStatus.MAINTENANCE);
+
+        List<TrainPositionService.TrainPositionResponse> positions =
+                simulateAt(300, broken, train("TR-002"), train("TR-003")).getPositions(1L);
+
+        assertEquals(List.of("TR-003", "TR-002"), ids(positions));
+    }
+
+    private static List<String> ids(List<TrainPositionService.TrainPositionResponse> positions) {
+        return positions.stream().map(TrainPositionService.TrainPositionResponse::trainId).toList();
+    }
+
+    private TrainPositionService simulateAt(long secondsAfterStart, Train... fleet) {
+        Clock clock = Clock.fixed(Instant.parse("2026-11-05T22:30:00Z").plusSeconds(secondsAfterStart), ZoneOffset.UTC);
+        OperationConfigRepository configs = mock(OperationConfigRepository.class);
+        MetroLineRepository lines = mock(MetroLineRepository.class);
+        TrainRepository trains = mock(TrainRepository.class);
+        LineStationRepository lineStations = mock(LineStationRepository.class);
+
+        MetroLine line = mock(MetroLine.class);
+        when(line.getId()).thenReturn(1L);
+        when(line.getCode()).thenReturn("BTS-01");
+        when(line.getStatus()).thenReturn(com.metroticket_api.metro.common.MetroLineStatus.ACTIVE);
+        when(lines.findById(1L)).thenReturn(Optional.of(line));
+        when(lines.findByCode("BTS-01")).thenReturn(Optional.of(line));
+
+        OperationConfig config = mock(OperationConfig.class);
+        when(config.getEffectiveFrom()).thenReturn(Instant.parse("2026-01-01T00:00:00Z"));
+        when(config.getStartTime()).thenReturn(LocalTime.of(5, 30));
+        when(config.getEndTime()).thenReturn(LocalTime.of(5, 40));
+        when(config.getNumberOfTrains()).thenReturn(2);
+        when(config.getHeadwayMinutes()).thenReturn(4);
+        when(config.getRunningTimeMinutes()).thenReturn(3);
+        when(config.getTurnaroundTimeMinutes()).thenReturn(1);
+        when(configs.findByLineIdAndStatus(1L, OperationConfigStatus.ACTIVE)).thenReturn(List.of(config));
+
+        List<LineStation> route = List.of(
+                lineStation("ST001", 10.0, 106.0, 1, 0, 0),
+                lineStation("ST002", 10.1, 106.1, 2, 60, 0),
+                lineStation("ST003", 10.2, 106.2, 3, 60, 0));
+        when(lineStations.findByLineIdOrderByStationOrderAsc(1L)).thenReturn(route);
+        when(trains.findByLineId(1L)).thenReturn(List.of(fleet));
+        return new TrainPositionService(configs, lines, trains, lineStations, clock);
     }
 
     private Train train(String code) {

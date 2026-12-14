@@ -35,6 +35,7 @@ import com.metroticket_api.notification.NotificationDispatcher.Request;
 public class AutoReminderJob {
 
     private static final Logger log = LoggerFactory.getLogger(AutoReminderJob.class);
+    static final long JOB_LOCK_KEY = 7_303L;
     static final ZoneId VIETNAM = ZoneId.of("Asia/Ho_Chi_Minh");
     private static final DateTimeFormatter WHEN = DateTimeFormatter.ofPattern("HH:mm dd/MM/yyyy").withZone(VIETNAM);
     private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("dd/MM/yyyy");
@@ -52,6 +53,12 @@ public class AutoReminderJob {
     @Scheduled(cron = "${app.notification.reminder-cron:0 5 * * * *}", zone = "Asia/Ho_Chi_Minh")
     @Transactional
     public int run() {
+        // Nhiều instance: chỉ một instance gửi nhắc nhở mỗi lượt (khoá advisory, tự nhả khi transaction kết thúc)
+        Boolean locked = jdbc.queryForObject("select pg_try_advisory_xact_lock(:key)",
+                new MapSqlParameterSource("key", JOB_LOCK_KEY), Boolean.class);
+        if (!Boolean.TRUE.equals(locked)) {
+            return 0;
+        }
         Instant now = clock.instant();
         int sent = passesExpiring(now) + activationDeadlines(now) + parkingPassesExpiring(now) + studentExpiring(now);
         if (sent > 0) {

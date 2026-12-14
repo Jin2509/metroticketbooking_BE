@@ -44,18 +44,31 @@ public class NotificationStreamService {
     }
 
     public SseEmitter open(UUID userId) {
-        List<SseEmitter> mine = emitters.computeIfAbsent(userId, k -> new CopyOnWriteArrayList<>());
-        if (mine.size() >= MAX_PER_USER || total.get() >= MAX_TOTAL) {
+        SseEmitter emitter = new SseEmitter(TIMEOUT.toMillis());
+        boolean[] added = { false };
+        // compute: thêm emitter và kiểm tra giới hạn trong cùng một thao tác atomic trên khoá của user, để heartbeat
+        // dọn list rỗng không xoá mất list mà emitter vừa được thêm vào
+        emitters.compute(userId, (key, list) -> {
+            List<SseEmitter> mine = list == null ? new CopyOnWriteArrayList<>() : list;
+            if (mine.size() < MAX_PER_USER) {
+                if (total.incrementAndGet() <= MAX_TOTAL) {
+                    mine.add(emitter);
+                    added[0] = true;
+                } else {
+                    total.decrementAndGet();
+                }
+            }
+            return mine.isEmpty() ? null : mine;
+        });
+        if (!added[0]) {
             throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "Quá nhiều kết nối thông báo đang mở");
         }
-        SseEmitter emitter = new SseEmitter(TIMEOUT.toMillis());
-        mine.add(emitter);
-        total.incrementAndGet();
-        Runnable remove = () -> {
+        Runnable remove = () -> emitters.computeIfPresent(userId, (key, mine) -> {
             if (mine.remove(emitter)) {
                 total.decrementAndGet();
             }
-        };
+            return mine.isEmpty() ? null : mine;
+        });
         emitter.onCompletion(remove);
         emitter.onTimeout(remove);
         emitter.onError(e -> remove.run());
@@ -108,7 +121,10 @@ public class NotificationStreamService {
                 emitter.completeWithError(e);
             }
         }));
-        emitters.entrySet().removeIf(e -> e.getValue().isEmpty());
+        // Dọn list rỗng theo từng khoá (atomic), không đụng tới list đang được open() thêm emitter
+        for (UUID user : Set.copyOf(emitters.keySet())) {
+            emitters.computeIfPresent(user, (key, list) -> list.isEmpty() ? null : list);
+        }
         if (log.isDebugEnabled()) {
             log.debug("SSE thông báo: {} kết nối", total.get());
         }

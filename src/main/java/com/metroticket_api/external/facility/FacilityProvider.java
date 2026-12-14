@@ -5,8 +5,8 @@ import java.util.List;
 
 public interface FacilityProvider {
     /**
-     * Trả về các tiện ích (cafe, nhà thuốc, trường học, trạm xe buýt, công viên...) quanh tọa độ cho trước.
-     * Dữ liệu được lấy qua Geoapify Places API.
+     * Các tiện ích quanh toạ độ trong bán kính, ưu tiên điểm gần tâm. {@code category == null} nghĩa là mọi
+     * nhóm, gộp trong một lần gọi Geoapify.
      */
     List<FacilityFeature> getNearbyFacilities(
             BigDecimal lat, BigDecimal lng, int radiusMeters, FacilityCategory category, int limit);

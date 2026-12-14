@@ -8,6 +8,8 @@ import org.springframework.data.repository.query.Param;
 
 public interface LineStationRepository extends JpaRepository<LineStation, Long> {
 
+    long countByLineId(Long lineId);
+
     @Query("select ls from LineStation ls join fetch ls.station s join fetch ls.line l where l.id = :lineId order by ls.stationOrder asc")
     List<LineStation> findByLineIdOrderByStationOrderAsc(@Param("lineId") Long lineId);
 

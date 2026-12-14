@@ -16,4 +16,8 @@ public interface LoyaltyTransactionRepository extends JpaRepository<LoyaltyTrans
     long countByUserIdAndTypeAndCreatedAtGreaterThanEqual(UUID userId, LoyaltyTransaction.Type type, Instant from);
 
     Page<LoyaltyTransaction> findByUserIdOrderByCreatedAtDescIdDesc(UUID userId, Pageable pageable);
+
+    /** Chỉ đếm lượt tích điểm từ check-in, không tính điểm chuyến đi. */
+    long countByUserIdAndTypeAndValidationIdIsNotNullAndCreatedAtGreaterThanEqual(UUID userId, LoyaltyTransaction.Type type,
+            Instant since);
 }

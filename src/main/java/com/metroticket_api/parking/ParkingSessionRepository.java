@@ -29,6 +29,12 @@ public interface ParkingSessionRepository extends JpaRepository<ParkingSession, 
 
     Optional<ParkingSession> findBySessionCode(String code);
 
+    /** Lượt đang gửi của một vé tháng: quét QR vé tháng lần sau là cho xe ra. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select s from ParkingSession s where s.monthlyPass.id = :passId "
+            + "and s.status = com.metroticket_api.parking.ParkingSessionStatus.PARKED")
+    Optional<ParkingSession> findParkedByMonthlyPassForUpdate(@Param("passId") UUID passId);
+
     Page<ParkingSession> findByLotIdAndStatusOrderByCheckInAtDesc(Long lotId, ParkingSessionStatus status, Pageable pageable);
 
     Page<ParkingSession> findByLotIdOrderByCheckInAtDesc(Long lotId, Pageable pageable);

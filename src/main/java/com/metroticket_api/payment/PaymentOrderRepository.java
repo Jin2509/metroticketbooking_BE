@@ -36,4 +36,11 @@ public interface PaymentOrderRepository extends JpaRepository<PaymentOrder, UUID
     Page<PaymentOrder> findByStatusOrderByCreatedAtDesc(PaymentOrderStatus status, Pageable pageable);
 
     Page<PaymentOrder> findAllByOrderByCreatedAtDesc(Pageable pageable);
+
+    /**
+     * Khoá advisory của PostgreSQL trong transaction hiện tại: chạy nhiều instance thì chỉ một instance làm job định kỳ
+     * này; khoá tự nhả khi transaction kết thúc.
+     */
+    @Query(value = "select pg_try_advisory_xact_lock(:key)", nativeQuery = true)
+    boolean tryJobLock(@Param("key") long key);
 }

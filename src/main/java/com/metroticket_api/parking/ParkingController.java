@@ -1,13 +1,17 @@
 package com.metroticket_api.parking;
 
 import java.util.List;
+import java.util.UUID;
 
 import jakarta.validation.Valid;
 
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.web.PageableDefault;
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -28,6 +32,7 @@ import com.metroticket_api.parking.ParkingDtos.MonthlyPassResponse;
 import com.metroticket_api.parking.ParkingDtos.SessionResponse;
 import com.metroticket_api.parking.ParkingDtos.UpdateLotRequest;
 import com.metroticket_api.parking.ParkingDtos.UpsertRateRequest;
+import com.metroticket_api.ticket.QrCodeRenderer;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -115,6 +120,18 @@ public class ParkingController {
     @GetMapping("/me/parking-passes")
     public List<MonthlyPassResponse> myPasses() {
         return service.myPasses();
+    }
+
+    @Operation(summary = "Ảnh mã QR của vé tháng gửi xe (PNG)",
+            description = "Chỉ chủ vé, khi vé đang hiệu lực. Nhân viên quét bằng POST /parking/bookings/scan. size: 128–1024 px.")
+    @PreAuthorize("hasAuthority('PARKING_BUY')")
+    @GetMapping("/me/parking-passes/{passId}/qr")
+    public ResponseEntity<byte[]> passQr(@PathVariable UUID passId,
+            @RequestParam(defaultValue = "" + QrCodeRenderer.DEFAULT_SIZE) int size) {
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .contentType(MediaType.IMAGE_PNG)
+                .body(service.passQrImage(passId, size));
     }
 
     @GetMapping("/me/parking-sessions")

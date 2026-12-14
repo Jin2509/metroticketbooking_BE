@@ -8,6 +8,8 @@ public enum SystemParamKey {
     CPOINT_PER_CHECKIN(50, 0, 1_000),
     CPOINT_MAX_CHECKINS_PER_DAY(4, 1, 20),
     CPOINT_MAX_DISCOUNT_VND(20_000, 0, 1_000_000),
+    /** Dùng CPoint thì mỗi đơn phải giảm ít nhất chừng này đồng (1 điểm = 1 đồng). */
+    CPOINT_MIN_DISCOUNT_VND(500, 0, 1_000_000),
     PAYMENT_QR_TTL_MINUTES(10, 5, 15),
     PARKING_OVERTIME_FEE_PER_HOUR(5_000, 0, 1_000_000),
     /** Giá vé lượt được làm tròn LÊN tới bội số của giá trị này. */

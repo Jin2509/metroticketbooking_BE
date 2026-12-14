@@ -31,9 +31,12 @@ public class ParkingPassPaymentFulfiller implements PaymentFulfiller {
 
     @Override
     public String fulfil(PaymentOrder order, Instant now) {
-        ParkingMonthlyPass pass = passes.findById(UUID.fromString(order.getReferenceId())).orElse(null);
+        ParkingMonthlyPass pass = passes.findByIdForUpdate(UUID.fromString(order.getReferenceId())).orElse(null);
         if (pass == null) {
             return "Không tìm thấy vé tháng của đơn";
+        }
+        if (pass.getPriceVnd() != order.getAmountVnd()) {
+            return "Số tiền đơn không khớp giá vé tháng";
         }
         if (pass.getStatus() != MonthlyPassStatus.PENDING_PAYMENT) {
             return "Vé tháng không ở trạng thái chờ thanh toán (" + pass.getStatus() + ")";
@@ -55,7 +58,7 @@ public class ParkingPassPaymentFulfiller implements PaymentFulfiller {
 
     @Override
     public void release(PaymentOrder order) {
-        passes.findById(UUID.fromString(order.getReferenceId()))
+        passes.findByIdForUpdate(UUID.fromString(order.getReferenceId()))
                 .filter(p -> p.getStatus() == MonthlyPassStatus.PENDING_PAYMENT)
                 .ifPresent(ParkingMonthlyPass::cancel);
     }

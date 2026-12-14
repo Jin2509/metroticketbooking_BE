@@ -75,14 +75,15 @@ class ChatbotOperationalToolTest {
     void stationAnnouncementLookupIncludesItsLineScope() throws Exception {
         Station station = mock(Station.class);
         when(station.getId()).thenReturn(9L);
+        when(station.getNameStation()).thenReturn("Bến Thành");
+        when(station.getStatus()).thenReturn(StationStatus.ACTIVE);
         LineStation lineStation = mock(LineStation.class);
         MetroLine line = mock(MetroLine.class);
         when(line.getId()).thenReturn(7L);
         when(lineStation.getLine()).thenReturn(line);
 
         StationRepository stations = mock(StationRepository.class);
-        when(stations.searchByNameAndStatus("Bến Thành", StationStatus.ACTIVE, PageRequest.of(0, 3)))
-                .thenReturn(new PageImpl<>(List.of(station)));
+        when(stations.findAll()).thenReturn(List.of(station));
         LineStationRepository lineStations = mock(LineStationRepository.class);
         when(lineStations.findByStationId(9L)).thenReturn(List.of(lineStation));
         AnnouncementService announcements = mock(AnnouncementService.class);
@@ -91,7 +92,7 @@ class ChatbotOperationalToolTest {
         ChatbotTools tools = tools(mock(MetroLineRepository.class), mock(OperationConfigService.class),
                 announcements, stations, lineStations);
         Map<?, ?> result = result(tools.execute("get_service_announcements",
-                json.readTree("{\"station_name\":\"Bến Thành\"}"), null));
+                json.readTree("{\"station_name\":\"ga Ben Thanh\"}"), null));
 
         assertThat(result.get("status")).isEqualTo("NO_CURRENT_ANNOUNCEMENTS");
         verify(announcements).listPublishedForChatbot(Set.of(7L), 9L);

@@ -14,6 +14,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import com.metroticket_api.metro.announcement.AnnouncementRepository;
 import com.metroticket_api.metro.common.MetroLineStatus;
 import com.metroticket_api.metro.common.OperationConfigStatus;
 import com.metroticket_api.metro.common.TrainStatus;
@@ -44,6 +45,7 @@ public class MetroLineService {
     private final LineTransferRepository lineTransferRepository;
     private final OperationConfigRepository operationConfigs;
     private final TrainRepository trains;
+    private final AnnouncementRepository announcements;
 
     /** Các field client được phép truyền vào tham số sort của GET /lines. */
     public static final Set<String> SORTABLE_FIELDS = Set.of("id", "code", "nameLine", "status", "createdAt", "updatedAt");
@@ -52,12 +54,14 @@ public class MetroLineService {
             LineStationRepository lineStationRepository,
             LineTransferRepository lineTransferRepository,
             OperationConfigRepository operationConfigs,
-            TrainRepository trains) {
+            TrainRepository trains,
+            AnnouncementRepository announcements) {
         this.lines = lines;
         this.lineStationRepository = lineStationRepository;
         this.lineTransferRepository = lineTransferRepository;
         this.operationConfigs = operationConfigs;
         this.trains = trains;
+        this.announcements = announcements;
     }
 
     /**
@@ -156,7 +160,11 @@ public class MetroLineService {
     }
 
     /**
-     * Xóa tuyến. Phương thức này chủ yếu đảm bảo dữ liệu đã tồn tại trước khi xoá để tránh lỗi 404.
+     * Xoá cứng chỉ dành cho tuyến tạo nhầm, chưa có dữ liệu gắn kèm.
+     *
+     * <p>Ở DB, ga của tuyến, điểm chuyển tuyến và cấu hình vận hành xoá dây chuyền (CASCADE); tàu và thông báo
+     * bị gỡ tuyến (SET NULL). Nếu cho xoá, lịch sử cấu hình đã duyệt mất hẳn, tàu mất tuyến và thông báo
+     * phạm vi tuyến bị đổi nghĩa. Tuyến đã dùng thì chuyển trạng thái INACTIVE thay vì xoá.</p>
      */
     @Transactional
     public void delete(Long id) {
@@ -164,7 +172,22 @@ public class MetroLineService {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy tuyến");
         }
         ensureNotOperating(id, "xoá tuyến");
+        List<String> usages = new ArrayList<>();
+        addUsage(usages, lineStationRepository.countByLineId(id), "ga");
+        addUsage(usages, trains.countByLineId(id), "tàu");
+        addUsage(usages, operationConfigs.countByLineId(id), "cấu hình vận hành");
+        addUsage(usages, announcements.countByLineId(id), "thông báo");
+        if (!usages.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Tuyến đang có " + String.join(", ", usages)
+                    + " nên không thể xoá. Hãy chuyển tuyến sang INACTIVE để ngừng khai thác mà vẫn giữ lịch sử");
+        }
         lines.deleteById(id);
+    }
+
+    private static void addUsage(List<String> usages, long count, String label) {
+        if (count > 0) {
+            usages.add(count + " " + label);
+        }
     }
 
     /** Không cho ngừng/xoá tuyến khi đang có lịch chạy ACTIVE hoặc tàu IN_OPERATION trên tuyến. */

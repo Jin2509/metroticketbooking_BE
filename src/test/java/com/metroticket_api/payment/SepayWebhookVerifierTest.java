@@ -19,7 +19,7 @@ class SepayWebhookVerifierTest {
     private static final byte[] BODY = "{\"id\":1,\"transferAmount\":7000}".getBytes(StandardCharsets.UTF_8);
 
     static PaymentProps props(String apiKey, String hmac) {
-        return new PaymentProps(false, new PaymentProps.Sepay(true, "MBBank", "0123456789", "METRO", apiKey, hmac,
+        return new PaymentProps(false, new PaymentProps.Sepay(true, "MBBank", "0123456789", apiKey, hmac,
                 "MTQ", "https://qr.sepay.vn/img", 5, Duration.ofMinutes(5)));
     }
 

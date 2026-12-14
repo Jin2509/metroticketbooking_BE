@@ -69,7 +69,6 @@ import com.metroticket_api.user.UserStatus;
         "app.payment.sepay.enabled=true",
         "app.payment.sepay.bank=MBBank",
         "app.payment.sepay.account-number=0123456789",
-        "app.payment.sepay.account-holder=METRO TICKET",
         "app.payment.sepay.webhook-api-key=test-key",
         "app.payment.sepay.max-pending-orders-per-user=3" })
 @Import({ SepayPaymentIntegrationTest.Config.class,
@@ -187,7 +186,9 @@ class SepayPaymentIntegrationTest {
         assertThat(bought.payment().amountVnd()).isEqualTo(40000);
         assertThat(bought.payment().orderCode()).matches("MTQ[A-Z0-9]{8}");
         assertThat(bought.payment().qrImageUrl())
-                .startsWith("https://qr.sepay.vn/img?acc=0123456789&bank=MBBank&amount=40000&des=MTQ");
+                .startsWith("https://qr.sepay.vn/img?acc=0123456789&bank=MBBank&amount=40000&des=MTQ")
+                .endsWith("&template=qronly");
+        assertThat(bought.payment().qrContent()).contains("970422", "0123456789", bought.payment().orderCode());
 
         // Cổng soát vé chặn vé chưa thanh toán (kẻ gian lấy được token từ DB/log cũng không dùng được)
         Ticket stored = ticketRepository.findById(bought.id()).orElseThrow();

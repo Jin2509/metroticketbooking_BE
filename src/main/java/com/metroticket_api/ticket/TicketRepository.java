@@ -45,4 +45,11 @@ public interface TicketRepository extends JpaRepository<Ticket, UUID>, JpaSpecif
     @Query("update Ticket t set t.status = com.metroticket_api.ticket.TicketStatus.EXPIRED, t.version = t.version + 1 "
             + "where t.status = com.metroticket_api.ticket.TicketStatus.IN_USE and t.validUntil <= :cutoff")
     int expireStuckInUse(@Param("cutoff") Instant cutoff);
+
+    /**
+     * Khoá advisory của PostgreSQL trong transaction hiện tại: chạy nhiều instance thì chỉ một instance làm job định kỳ
+     * này; khoá tự nhả khi transaction kết thúc.
+     */
+    @Query(value = "select pg_try_advisory_xact_lock(:key)", nativeQuery = true)
+    boolean tryJobLock(@Param("key") long key);
 }

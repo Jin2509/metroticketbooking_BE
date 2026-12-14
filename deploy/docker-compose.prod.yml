@@ -1,0 +1,55 @@
+# Compose cho production trên VPS. Workflow Deploy chép file này vào DEPLOY_PATH (mặc định /opt/metroticket).
+#
+# Chuẩn bị VPS (một lần):
+#   1. Cài Docker Engine + plugin compose; tạo user deploy thuộc nhóm docker.
+#   2. sudo mkdir -p /opt/metroticket && sudo chown deploy: /opt/metroticket
+#   3. Tạo /opt/metroticket/.env (chmod 600) theo .env.example của repo, với giá trị production:
+#      DB_URL, DB_USERNAME, DB_PASSWORD, REDIS_PASSWORD, JWT_SECRET_KEY, EMAIL_VERIFICATION_HASH_KEY,
+#      MAIL_*, SMTP_FROM_ADDRESS, ADMIN_EMAIL, ADMIN_PASSWORD, APP_CORS_ALLOWED_ORIGINS, SEPAY_*, GEOAPIFY_API_KEY, ...
+#      Không bật SEED_DEMO_DATA hay PAYMENT_MOCK_ENABLED trên production.
+#   4. Đặt reverse proxy (Caddy/Nginx) có HTTPS trỏ vào 127.0.0.1:8080.
+#
+# Secrets chỉ nằm trong .env trên VPS, không đi qua GitHub.
+name: metroticket
+
+services:
+  backend:
+    image: ${BACKEND_IMAGE:?deploy.sh đặt BACKEND_IMAGE}
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+    ports:
+      # Chỉ mở cho localhost; ra internet qua reverse proxy có HTTPS
+      - "127.0.0.1:${BACKEND_PORT:-8080}:8080"
+    depends_on:
+      redis:
+        condition: service_healthy
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+
+  redis:
+    image: redis:8-alpine
+    restart: unless-stopped
+    command: ["sh", "-c", "exec redis-server --requirepass \"$$REDIS_PASSWORD\" --appendonly yes"]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Cần REDIS_PASSWORD trong .env}
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
+      interval: 5s
+      retries: 10
+    volumes:
+      - redis_data:/data
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  redis_data:

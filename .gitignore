@@ -10,3 +10,7 @@ target/
 
 # Tài liệu nội bộ (markdown) không đưa lên git
 *.md
+__pycache__/
+
+# Log chạy test, không đưa lên git
+out.txt

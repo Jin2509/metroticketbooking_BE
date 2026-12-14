@@ -19,11 +19,12 @@ import org.springframework.security.oauth2.server.resource.authentication.JwtAut
 import org.springframework.security.oauth2.server.resource.web.BearerTokenAuthenticationEntryPoint;
 import org.springframework.security.oauth2.server.resource.web.BearerTokenResolver;
 import org.springframework.security.oauth2.server.resource.web.DefaultBearerTokenResolver;
-import org.springframework.security.oauth2.server.resource.web.access.BearerTokenAccessDeniedHandler;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
+
+import com.metroticket_api.rbac.PermissionCodes;
 
 /**
  * Phân quyền RBAC 2 lớp:
@@ -54,7 +55,8 @@ public class SecurityConfig {
                 // Trang lỗi nội bộ của Tomcat: nếu chặn, mọi lỗi đi qua /error sẽ biến thành 401/403
                 .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                 .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
-                .requestMatchers("/actuator/metrics", "/actuator/metrics/**").authenticated()
+                // Số liệu nội bộ (JVM, connection pool, URI endpoint): chỉ người quản trị hệ thống
+                .requestMatchers("/actuator/metrics", "/actuator/metrics/**").hasAuthority(PermissionCodes.SYSTEM_PARAM_MANAGE)
                 .requestMatchers("/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs/**", "/webjars/**").permitAll()
                 .requestMatchers("/ws/lines/**").permitAll()
                 // Bản đồ, tìm đường, giờ tàu, giá vé, loại vé, bãi xe: tra cứu công khai (chỉ GET)
@@ -62,7 +64,8 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.POST, AUTH_PATH + "**").permitAll()
                 // SePay gọi webhook không có JWT; xác thực bằng API key/HMAC trong SepayWebhookController
                 .requestMatchers(HttpMethod.POST, SEPAY_WEBHOOK_PATH).permitAll()
-                .requestMatchers(HttpMethod.GET, "/api/content/banners", "/api/content/banners/*/image").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/content/banners", "/api/content/banners/*/image",
+                        "/api/v1/announcements/*/image").permitAll()
                 .requestMatchers("/api/**").authenticated()
                 .anyRequest().denyAll())
             .oauth2ResourceServer(o -> o
@@ -71,7 +74,7 @@ public class SecurityConfig {
             // 401 khi thiếu/sai token, 403 khi đủ token nhưng thiếu quyền
             .exceptionHandling(e -> e
                 .authenticationEntryPoint(new BearerTokenAuthenticationEntryPoint())
-                .accessDeniedHandler(new BearerTokenAccessDeniedHandler()));
+                .accessDeniedHandler(new ProblemAccessDeniedHandler()));
         return http.build();
     }
 

@@ -8,6 +8,8 @@ import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 
 public interface TrainRepository extends JpaRepository<Train, Long>, JpaSpecificationExecutor<Train> {
 
+    long countByLineId(Long lineId);
+
     boolean existsByCode(String code);
 
     Optional<Train> findByCode(String code);

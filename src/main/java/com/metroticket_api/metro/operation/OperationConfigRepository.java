@@ -9,6 +9,8 @@ import com.metroticket_api.metro.common.OperationConfigStatus;
 
 public interface OperationConfigRepository extends JpaRepository<OperationConfig, Long> {
 
+    long countByLineId(Long lineId);
+
     List<OperationConfig> findByLineIdOrderByEffectiveFromDesc(Long lineId);
 
     List<OperationConfig> findByStatusOrderByLineIdAscVersionDesc(OperationConfigStatus status);

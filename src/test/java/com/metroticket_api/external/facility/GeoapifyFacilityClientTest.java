@@ -30,7 +30,7 @@ class GeoapifyFacilityClientTest {
         "EDUCATION,education",
         "SHOP,commercial",
         "PARK,leisure",
-        "BANK,office.financial",
+        "BANK,service.financial",
         "TRANSPORT,public_transport",
         "ENTERTAINMENT,entertainment",
         "OTHER,activity"
@@ -56,6 +56,7 @@ class GeoapifyFacilityClientTest {
                 .thenReturn(Map.of("features", List.of(Map.of(
                         "type", "Feature",
                         "properties", Map.of(
+                                "place_id", "abc123",
                                 "name", "Nearby Cafe",
                                 "lat", 10.77,
                                 "lon", 106.69,
@@ -67,6 +68,7 @@ class GeoapifyFacilityClientTest {
         assertThat(client.getNearbyFacilities(
                 new BigDecimal("10.77"), new BigDecimal("106.69"), 500, FacilityCategory.FOOD, 10))
                 .containsExactly(new FacilityFeature(
+                        "abc123",
                         "Nearby Cafe",
                         new BigDecimal("10.77"),
                         new BigDecimal("106.69"),
@@ -79,6 +81,7 @@ class GeoapifyFacilityClientTest {
                 .contains("/v2/places?")
                 .contains("categories=catering")
                 .contains("filter=circle:106.69,10.77,500")
+                .contains("bias=proximity:106.69,10.77")
                 .contains("limit=10")
                 .contains("apiKey=test-api-key");
     }

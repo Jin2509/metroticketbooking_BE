@@ -94,6 +94,26 @@ public class StaffStationService {
         return toResponse(saved, user);
     }
 
+    /**
+     * Gọi sau khi đổi vai trò của người dùng: nếu vai trò mới không còn quyền soát vé/trông xe
+     * thì gỡ mọi phân công tại ga, tránh danh sách nhân viên ga còn người không làm nhiệm vụ đó
+     * và tránh phân công cũ tự có hiệu lực lại khi được cấp quyền sau này.
+     *
+     * @return số phân công đã gỡ
+     */
+    @Transactional
+    public int releaseIfNoDuty(User user) {
+        boolean hasDuty = user.getRoles().stream()
+                .flatMap(role -> role.getPermissions().stream())
+                .anyMatch(p -> STATION_DUTY_PERMISSIONS.contains(p.getCode()));
+        if (hasDuty) {
+            return 0;
+        }
+        List<StaffStation> active = assignments.findByUser(user.getId(), TransferStatus.ACTIVE);
+        active.forEach(StaffStation::deactivate);
+        return active.size();
+    }
+
     @Transactional
     public void unassign(Long stationId, UUID userId) {
         StaffStation row = assignments.findByUserIdAndStationIdAndStatus(userId, stationId, TransferStatus.ACTIVE)
