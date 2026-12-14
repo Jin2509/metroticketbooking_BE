@@ -76,9 +76,9 @@ public class ParkingBookingService {
     public BookingResponse create(CreateBookingRequest request) {
         UUID userId = CurrentUser.id();
         PaymentMethod method = request.paymentMethod();
-        boolean qr = method == PaymentMethod.SEPAY_QR;
+        boolean qr = method != null && method.isGateway();
         if (!qr && !(method.isMockOnline() && paymentProps.mockEnabled())) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Đặt chỗ gửi xe chỉ hỗ trợ thanh toán SEPAY_QR");
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Đặt chỗ gửi xe chỉ hỗ trợ thanh toán VNPAY hoặc SEPAY_QR");
         }
         Instant now = clock.instant();
         Instant start = request.startAt();
@@ -116,7 +116,7 @@ public class ParkingBookingService {
         }
         bookings.save(booking);
         if (qr) {
-            PaymentOrder order = paymentOrders.createOrder(userId, PaymentPurpose.PARKING_BOOKING, booking.getId().toString(), price);
+            PaymentOrder order = paymentOrders.createOrder(userId, PaymentPurpose.PARKING_BOOKING, booking.getId().toString(), price, method);
             return BookingResponse.of(booking, true, paymentOrders.instructionOf(order));
         }
         booking.markPaid();

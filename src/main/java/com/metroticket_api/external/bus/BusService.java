@@ -60,6 +60,11 @@ public class BusService {
 
     /** Nhận {@code routeId} của nhà cung cấp hoặc số tuyến hiển thị (ví dụ "19"). */
     public BusRouteDetailDto getRouteDetail(String routeIdOrCode) {
+        return busProvider.getRouteDetail(resolveRouteId(routeIdOrCode));
+    }
+
+    /** Đổi số tuyến hiển thị (ví dụ "19") hoặc {@code routeId} thành {@code routeId} của nhà cung cấp; 404 nếu không có. */
+    public String resolveRouteId(String routeIdOrCode) {
         String value = routeIdOrCode == null ? "" : routeIdOrCode.trim();
         String routeId = getRoutes().stream()
                 .filter(route -> value.equals(route.routeId()))
@@ -73,6 +78,6 @@ public class BusService {
         if (routeId == null || routeId.isBlank()) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy tuyến xe buýt");
         }
-        return busProvider.getRouteDetail(routeId);
+        return routeId;
     }
 }

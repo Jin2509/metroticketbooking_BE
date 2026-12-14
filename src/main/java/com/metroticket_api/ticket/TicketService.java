@@ -47,7 +47,7 @@ import com.metroticket_api.ticket.TicketDtos.ValidationResponse;
  *       lên theo FARE_ROUNDING_VND, tối thiểu FARE_MIN_VND (FareService); dùng được đến hết ngày mua, không có ưu đãi sinh viên.</li>
  *   <li>Vé đã mua không được hoàn tiền (đơn chưa thanh toán thì huỷ và hoàn lại điểm đã trừ).</li>
  *   <li>Có thể dùng điểm CPoint giảm giá: 1 điểm = 1 đồng, không vượt số dư và mức giảm tối đa.</li>
- *   <li>Mua online chỉ bằng SEPAY_QR (giả lập CARD/E_WALLET chỉ ở dev).</li>
+ *   <li>Mua online qua cổng VNPAY hoặc SEPAY_QR (giả lập CARD/E_WALLET chỉ ở dev).</li>
  * </ul>
  */
 @Service
@@ -72,11 +72,14 @@ public class TicketService {
     private final LoyaltyService loyalty;
     private final FareService fares;
     private final com.metroticket_api.metro.station.StationRepository stations;
+    private final org.springframework.context.ApplicationEventPublisher events;
 
     public TicketService(TicketRepository tickets, TicketProductRepository products,
             TicketValidationRepository validations, PaymentService payments, PaymentOrderService paymentOrders,
             PaymentProps paymentProps, StudentVerificationService studentVerifications, LoyaltyService loyalty,
-            FareService fares, com.metroticket_api.metro.station.StationRepository stations, Clock clock) {
+            FareService fares, com.metroticket_api.metro.station.StationRepository stations, Clock clock,
+            org.springframework.context.ApplicationEventPublisher events) {
+        this.events = events;
         this.loyalty = loyalty;
         this.fares = fares;
         this.stations = stations;
@@ -94,9 +97,9 @@ public class TicketService {
     public TicketResponse purchase(PurchaseTicketRequest request) {
         UUID userId = CurrentUser.id();
         PaymentMethod method = request.paymentMethod();
-        boolean qr = method == PaymentMethod.SEPAY_QR;
+        boolean qr = method != null && method.isGateway();
         if (!qr && !(method.isMockOnline() && paymentProps.mockEnabled())) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Mua vé online chỉ hỗ trợ thanh toán SEPAY_QR");
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Mua vé online chỉ hỗ trợ thanh toán VNPAY hoặc SEPAY_QR");
         }
         TicketProduct product = products.findByCode(request.productCode().trim().toUpperCase())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy loại vé"));
@@ -136,6 +139,7 @@ public class TicketService {
         if (ticket.getPriceVnd() == 0) {
             // Ưu đãi 100%: không có gì để thanh toán, cấp vé luôn
             tickets.save(ticket);
+            events.publishEvent(purchaseReward(ticket));
             return TicketResponse.of(ticket, true, false);
         }
         if (qr) {
@@ -143,13 +147,20 @@ public class TicketService {
             ticket.awaitPayment();
             tickets.save(ticket);
             PaymentOrder order = paymentOrders.createOrder(userId, PaymentPurpose.TICKET, ticket.getId().toString(),
-                    ticket.getPriceVnd());
+                    ticket.getPriceVnd(), method);
             return TicketResponse.of(ticket, true, false, paymentOrders.instructionOf(order));
         }
         // Chỉ môi trường dev (app.payment.mock-enabled=true): coi như thanh toán thành công ngay
         tickets.save(ticket);
         payments.charge(userId, PaymentPurpose.TICKET, ticket.getId().toString(), ticket.getPriceVnd(), method);
+        events.publishEvent(purchaseReward(ticket));
         return TicketResponse.of(ticket, true, false);
+    }
+
+    /** CPoint thưởng khi vé được kích hoạt: điểm của loại vé × số kỳ đã mua. */
+    static com.metroticket_api.loyalty.TicketPurchaseRewarded purchaseReward(Ticket ticket) {
+        return new com.metroticket_api.loyalty.TicketPurchaseRewarded(ticket.getUserId(), ticket.getId(),
+                ticket.getProduct().getCpointReward() * Math.max(1, ticket.getPeriods()), ticket.getProduct().getName());
     }
 
     @Transactional(readOnly = true)

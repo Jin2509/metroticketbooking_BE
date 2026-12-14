@@ -46,7 +46,9 @@ public class GreenJourneyDtos {
 
     public record RulesResponse(boolean enabled, int baselineGramsPerKm, int metroGramsPerKm, int pointsPerKm,
             int minTripMinutes, int maxTripMinutes, int maxCountedTripsPerDay, int pointsPerCheckIn,
-            int maxDiscountVnd, int minDiscountVnd) {
+            int maxDiscountVnd, int minDiscountVnd,
+            /* Dùng CPoint theo bội số này (1 điểm = 1 đồng) */
+            int redeemStepPoints) {
     }
 
     public record SettingsResponse(boolean enabled, int baselineGramsPerKm, int metroGramsPerKm, int pointsPerKm,

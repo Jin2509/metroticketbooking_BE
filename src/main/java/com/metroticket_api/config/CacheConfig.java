@@ -32,6 +32,7 @@ public class CacheConfig {
                 "bus-nearby", Duration.ofMinutes(15),
                 "bus-routes", Duration.ofMinutes(30),
                 "bus-route-detail", Duration.ofHours(6),
+                "bus-schedule", Duration.ofHours(6),
                 "chatbot-query-embeddings", Duration.ofMinutes(10));
         return new ExpiringCacheManager(ttlByName);
     }

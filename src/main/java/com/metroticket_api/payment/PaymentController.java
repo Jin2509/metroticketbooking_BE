@@ -21,16 +21,16 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 
 @RestController
 @RequestMapping("/api/v1")
-@Tag(name = "Payments", description = "Đơn thanh toán QR và đối soát")
+@Tag(name = "Payments", description = "Đơn thanh toán (VNPay, SePay) và đối soát")
 public class PaymentController {
 
     public record OrderView(UUID id, String orderCode, UUID userId, PaymentPurpose purpose, String referenceId,
             int amountVnd, PaymentOrderStatus status, Instant expiresAt, Instant paidAt, Integer paidAmountVnd,
-            Long sepayTransactionId, Instant createdAt) {
+            Long sepayTransactionId, Instant createdAt, PaymentMethod method, String gatewayTxnNo) {
         static OrderView of(PaymentOrder o) {
             return new OrderView(o.getId(), o.getOrderCode(), o.getUserId(), o.getPurpose(), o.getReferenceId(),
                     o.getAmountVnd(), o.getStatus(), o.getExpiresAt(), o.getPaidAt(), o.getPaidAmountVnd(),
-                    o.getSepayTransactionId(), o.getCreatedAt());
+                    o.getSepayTransactionId(), o.getCreatedAt(), o.getMethod(), o.getGatewayTxnNo());
         }
     }
 
@@ -41,6 +41,17 @@ public class PaymentController {
             return new SepayTransactionView(t.getId(), t.getGateway(), t.getTransactionDate(), t.getAccountNumber(),
                     t.getCode(), t.getContent(), t.getTransferType(), t.getTransferAmount(), t.getReferenceCode(),
                     t.getOrderId(), t.getResult(), t.getNote(), t.getReceivedAt());
+        }
+    }
+
+    public record VnpayTransactionView(UUID id, String txnRef, String transactionNo, long amountVnd,
+            String responseCode, String transactionStatus, String bankCode, String bankTranNo, String cardType,
+            String payDate, VnpayTransaction.Source source, UUID orderId, VnpayResult result, String note,
+            Instant receivedAt) {
+        static VnpayTransactionView of(VnpayTransaction t) {
+            return new VnpayTransactionView(t.getId(), t.getTxnRef(), t.getTransactionNo(), t.getAmountVnd(),
+                    t.getResponseCode(), t.getTransactionStatus(), t.getBankCode(), t.getBankTranNo(), t.getCardType(),
+                    t.getPayDate(), t.getSource(), t.getOrderId(), t.getResult(), t.getNote(), t.getReceivedAt());
         }
     }
 
@@ -57,10 +68,12 @@ public class PaymentController {
     private final SepayTransactionRepository sepayTransactions;
     private final PaymentTransactionRepository paymentTransactions;
     private final PaymentService payments;
+    private final VnpayTransactionRepository vnpayTransactions;
 
     public PaymentController(PaymentOrderService orders, PaymentOrderRepository orderRepository,
             SepayTransactionRepository sepayTransactions, PaymentTransactionRepository paymentTransactions,
-            PaymentService payments) {
+            PaymentService payments, VnpayTransactionRepository vnpayTransactions) {
+        this.vnpayTransactions = vnpayTransactions;
         this.orders = orders;
         this.orderRepository = orderRepository;
         this.sepayTransactions = sepayTransactions;
@@ -68,7 +81,7 @@ public class PaymentController {
         this.payments = payments;
     }
 
-    @Operation(summary = "Trạng thái đơn thanh toán của tôi", description = "App gọi định kỳ (2–3 giây) sau khi hiện QR cho tới khi status = PAID.")
+    @Operation(summary = "Trạng thái đơn thanh toán của tôi", description = "App gọi định kỳ (2–3 giây) sau khi hiện QR hoặc mở trang VNPay, cho tới khi status khác PENDING.")
     @GetMapping("/me/payment-orders/{orderCode}")
     public PaymentInstruction myOrder(@PathVariable String orderCode) {
         return orders.getMine(orderCode);
@@ -96,6 +109,15 @@ public class PaymentController {
             @PageableDefault(size = 50) Pageable pageable) {
         return (result == null ? sepayTransactions.findAllByOrderByReceivedAtDesc(pageable)
                 : sepayTransactions.findByResultOrderByReceivedAtDesc(result, pageable)).map(SepayTransactionView::of);
+    }
+
+    @Operation(summary = "Kết quả VNPay báo về", description = "Lọc result=FAILED / UNMATCHED / AMOUNT_MISMATCH / NEEDS_REFUND để đối soát.")
+    @PreAuthorize("hasAuthority('PAYMENT_MANAGE')")
+    @GetMapping("/admin/vnpay-transactions")
+    public Page<VnpayTransactionView> vnpayTransactions(@RequestParam(required = false) VnpayResult result,
+            @PageableDefault(size = 50) Pageable pageable) {
+        return (result == null ? vnpayTransactions.findAllByOrderByReceivedAtDesc(pageable)
+                : vnpayTransactions.findByResultOrderByReceivedAtDesc(result, pageable)).map(VnpayTransactionView::of);
     }
 
     @PreAuthorize("hasAuthority('PAYMENT_MANAGE')")

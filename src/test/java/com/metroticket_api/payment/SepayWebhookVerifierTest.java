@@ -63,7 +63,7 @@ class SepayWebhookVerifierTest {
     void extractsOrderCodeEvenWhenBankMangledContent() {
         PaymentOrderService service = new PaymentOrderService(mock(PaymentOrderRepository.class),
                 mock(SepayTransactionRepository.class), mock(PaymentService.class), props("k", ""), List.of(),
-                Clock.systemUTC(), null, null);
+                Clock.systemUTC(), null, null, null, null);
         assertThat(service.extractCode(payload(null, "CK MTQ7KQ2X9HD thanh toan ve"))).contains("MTQ7KQ2X9HD");
         assertThat(service.extractCode(payload("MTQ7KQ2X9HD", "abc"))).contains("MTQ7KQ2X9HD");
         assertThat(service.extractCode(payload(null, "mtq-7kq2-x9hd"))).contains("MTQ7KQ2X9HD");

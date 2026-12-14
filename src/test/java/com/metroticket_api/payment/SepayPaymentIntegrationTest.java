@@ -75,7 +75,7 @@ import com.metroticket_api.user.UserStatus;
         com.metroticket_api.notification.NotificationDispatcher.class,
         com.metroticket_api.student.StudentVerificationService.class,
         com.metroticket_api.green.GreenJourneyService.class, MapService.class, TicketService.class,
-        GateService.class, PaymentService.class, PaymentOrderService.class, TicketPaymentFulfiller.class,
+        GateService.class, PaymentService.class, PaymentOrderService.class, com.metroticket_api.payment.VnpayClient.class, TicketPaymentFulfiller.class,
         ParkingPassPaymentFulfiller.class, StaffStationService.class, RolePermissionCache.class, ParkingService.class,
         com.metroticket_api.system.SystemParamService.class, com.metroticket_api.audit.AuditLogService.class,
         com.metroticket_api.loyalty.LoyaltyService.class, com.metroticket_api.ticket.FareService.class })
@@ -95,7 +95,7 @@ class SepayPaymentIntegrationTest {
     }
 
     @TestConfiguration(proxyBeanMethods = false)
-    @EnableConfigurationProperties({ PaymentProps.class, com.metroticket_api.ai.GeminiProps.class })
+    @EnableConfigurationProperties({ PaymentProps.class, com.metroticket_api.payment.VnpayProps.class, com.metroticket_api.ai.GeminiProps.class })
     static class Config {
         @Bean
         com.metroticket_api.notification.push.PushSender pushSender() {

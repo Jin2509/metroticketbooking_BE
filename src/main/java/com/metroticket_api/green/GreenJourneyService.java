@@ -157,11 +157,12 @@ public class GreenJourneyService {
     @Transactional(readOnly = true)
     public RulesResponse rules() {
         GreenJourneySettings s = settingsRepository.current();
+        int step = Math.max(1, params.intValue(SystemParamKey.CPOINT_REDEEM_STEP));
         return new RulesResponse(s.isEnabled(), s.getBaselineGramsPerKm(), s.getMetroGramsPerKm(), s.getPointsPerKm(),
                 s.getMinTripMinutes(), s.getMaxTripMinutes(), s.getMaxCountedTripsPerDay(),
                 params.intValue(SystemParamKey.CPOINT_PER_CHECKIN),
                 params.intValue(SystemParamKey.CPOINT_MAX_DISCOUNT_VND),
-                params.intValue(SystemParamKey.CPOINT_MIN_DISCOUNT_VND));
+                Math.max(step, params.intValue(SystemParamKey.CPOINT_MIN_DISCOUNT_VND)), step);
     }
 
     @Transactional(readOnly = true)

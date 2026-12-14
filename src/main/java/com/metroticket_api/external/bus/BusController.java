@@ -1,6 +1,9 @@
 package com.metroticket_api.external.bus;
 
 import java.math.BigDecimal;
+import java.time.DayOfWeek;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
 
 import jakarta.validation.constraints.DecimalMax;
@@ -22,10 +25,14 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v1")
 public class BusController {
 
-    private final BusService service;
+    private static final ZoneId VN = ZoneId.of("Asia/Ho_Chi_Minh");
 
-    public BusController(BusService service) {
+    private final BusService service;
+    private final BusScheduleClient scheduleClient;
+
+    public BusController(BusService service, BusScheduleClient scheduleClient) {
         this.service = service;
+        this.scheduleClient = scheduleClient;
     }
 
     @GetMapping("/bus/routes")
@@ -37,6 +44,17 @@ public class BusController {
     @GetMapping("/bus/routes/{route}")
     public BusRouteDetailDto getRoute(@PathVariable @Pattern(regexp = "[A-Za-z0-9_-]{1,32}") String route) {
         return service.getRouteDetail(route);
+    }
+
+    /**
+     * Giờ hoạt động, giãn cách, giá vé và giờ xuất bến từng chuyến (mỗi chiều) của tuyến trong ngày hôm nay
+     * (giờ Việt Nam). Nhận {@code routeId} hoặc số tuyến hiển thị.
+     */
+    @GetMapping("/bus/routes/{route}/schedule")
+    public BusScheduleDto getSchedule(@PathVariable @Pattern(regexp = "[A-Za-z0-9_-]{1,32}") String route) {
+        DayOfWeek day = LocalDate.now(VN).getDayOfWeek();
+        String serviceDay = day == DayOfWeek.SUNDAY ? "CN" : "T" + (day.getValue() + 1);
+        return scheduleClient.getSchedule(service.resolveRouteId(route), serviceDay);
     }
 
     @GetMapping("/bus/stops/nearby")

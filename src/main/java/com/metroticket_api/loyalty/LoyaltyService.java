@@ -24,8 +24,14 @@ import com.metroticket_api.system.SystemParamKey;
 import com.metroticket_api.system.SystemParamService;
 
 /**
- * Điểm CPoint của "Hành trình xanh" (UC12, UC15): mỗi lượt check-in hợp lệ được cộng số điểm cố định theo tham số hệ
- * thống, 1 điểm tương ứng 1 đồng khi đặt vé. Mọi thay đổi số dư đều khoá dòng tài khoản để không lệch khi đồng thời.
+ * Điểm CPoint (UC12, UC15).
+ * <ul>
+ *   <li>Tích: mỗi lượt check-in hợp lệ, mỗi chuyến Hành trình xanh, và mỗi vé mua thành công (số điểm cấu hình trên
+ *   từng loại vé, ví dụ vé 1 ngày 100 điểm, vé lượt 30 điểm; nhân số kỳ).</li>
+ *   <li>Dùng: 1 điểm = 1 đồng, theo bội số {@link SystemParamKey#CPOINT_REDEEM_STEP} (mặc định 1000 điểm = 1.000 đồng),
+ *   không quá giá đơn và trần {@link SystemParamKey#CPOINT_MAX_DISCOUNT_VND}.</li>
+ * </ul>
+ * Mọi thay đổi số dư đều khoá dòng tài khoản để không lệch khi đồng thời.
  */
 @Service
 public class LoyaltyService {
@@ -38,11 +44,16 @@ public class LoyaltyService {
         }
     }
 
+    /**
+     * {@code redeemStepPoints}: dùng điểm theo bội số này. {@code redeemablePoints}: số điểm tối đa dùng được cho một đơn
+     * với số dư hiện tại (chưa xét giá đơn), 0 nếu chưa đủ một bước.
+     */
     public record Summary(int pointsBalance, int lifetimePoints, TierView tier, TierView nextTier, int maxDiscountVnd,
-            int pointsPerCheckIn, int minDiscountVnd) {
+            int pointsPerCheckIn, int minDiscountVnd, int redeemStepPoints, int redeemablePoints) {
     }
 
     static final String TRIP_REFERENCE = "GREEN_TRIP";
+    public static final String TICKET_REWARD_REFERENCE = "TICKET_REWARD";
 
     private final LoyaltyAccountRepository accounts;
     private final LoyaltyTransactionRepository transactions;
@@ -70,9 +81,27 @@ public class LoyaltyService {
         int balance = account == null ? 0 : account.getPointsBalance();
         int lifetime = account == null ? 0 : account.getLifetimePoints();
         List<MembershipTier> active = activeTiers();
+        int step = redeemStep();
+        int max = params.intValue(SystemParamKey.CPOINT_MAX_DISCOUNT_VND);
         return new Summary(balance, lifetime, TierView.of(tierFor(active, lifetime)), TierView.of(nextTier(active, lifetime)),
-                params.intValue(SystemParamKey.CPOINT_MAX_DISCOUNT_VND), params.intValue(SystemParamKey.CPOINT_PER_CHECKIN),
-                params.intValue(SystemParamKey.CPOINT_MIN_DISCOUNT_VND));
+                max, params.intValue(SystemParamKey.CPOINT_PER_CHECKIN), minDiscount(step), step,
+                usable(balance, max, Integer.MAX_VALUE, step, minDiscount(step)));
+    }
+
+    /** Số điểm tối đa dùng được: nhỏ nhất của số dư, trần, giá đơn; làm tròn xuống theo bước; dưới mức tối thiểu = 0. */
+    static int usable(int balance, int maxDiscount, int amountVnd, int step, int minDiscount) {
+        int cap = Math.min(balance, Math.min(maxDiscount, amountVnd));
+        int stepped = cap <= 0 ? 0 : cap / step * step;
+        return stepped < minDiscount ? 0 : stepped;
+    }
+
+    private int redeemStep() {
+        return Math.max(1, params.intValue(SystemParamKey.CPOINT_REDEEM_STEP));
+    }
+
+    /** Mức giảm tối thiểu thực tế: không nhỏ hơn một bước đổi điểm. */
+    private int minDiscount(int step) {
+        return Math.max(step, params.intValue(SystemParamKey.CPOINT_MIN_DISCOUNT_VND));
     }
 
     @Transactional(readOnly = true)
@@ -125,8 +154,29 @@ public class LoyaltyService {
     }
 
     /**
-     * Trừ điểm vào đơn trong transaction đặt vé. Đã dùng điểm thì phải giảm ít nhất
-     * {@link SystemParamKey#CPOINT_MIN_DISCOUNT_VND} đồng.
+     * Cộng CPoint cho một vé vừa kích hoạt (số điểm theo loại vé × số kỳ). Gọi lại với cùng vé thì bỏ qua. Tính vào
+     * tổng tích luỹ để xét hạng.
+     */
+    @Transactional
+    public void earnForTicketPurchase(UUID userId, UUID ticketId, int points, String productName) {
+        if (points <= 0) {
+            return;
+        }
+        LoyaltyAccount account = lockAccount(userId);
+        String reference = ticketId.toString();
+        if (transactions.existsByReferenceTypeAndReferenceIdAndType(TICKET_REWARD_REFERENCE, reference, Type.EARN)) {
+            return;
+        }
+        Instant now = clock.instant();
+        account.earn(points, now);
+        transactions.save(new LoyaltyTransaction(userId, null, TICKET_REWARD_REFERENCE, reference, Type.EARN, points,
+                account.getPointsBalance(), "Tích điểm mua " + (productName == null ? "vé" : productName), now));
+        refreshTier(account, now);
+    }
+
+    /**
+     * Trừ điểm vào đơn trong transaction đặt vé: theo bội số {@link SystemParamKey#CPOINT_REDEEM_STEP} (1000 điểm =
+     * 1.000 đồng), không quá số dư, giá đơn và trần mỗi đơn.
      *
      * @return số tiền được giảm (bằng số điểm); 0 nếu không dùng điểm
      */
@@ -135,14 +185,19 @@ public class LoyaltyService {
         if (points <= 0) {
             return 0;
         }
-        int minUsable = params.intValue(SystemParamKey.CPOINT_MIN_DISCOUNT_VND);
+        int step = redeemStep();
+        int minUsable = minDiscount(step);
+        if (points % step != 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "CPoint dùng theo bội số " + step + " điểm (" + step + " điểm = " + step + " đồng)");
+        }
         if (points < minUsable) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "Dùng CPoint phải giảm từ " + minUsable + " đồng trở lên");
         }
         LoyaltyAccount account = lockAccount(userId);
-        int maxUsable = Math.min(account.getPointsBalance(),
-                Math.min(params.intValue(SystemParamKey.CPOINT_MAX_DISCOUNT_VND), amountVnd));
+        int maxUsable = usable(account.getPointsBalance(), params.intValue(SystemParamKey.CPOINT_MAX_DISCOUNT_VND),
+                amountVnd, step, minUsable);
         if (points > maxUsable) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "Số điểm không hợp lệ, đơn này dùng được tối đa " + maxUsable + " điểm");

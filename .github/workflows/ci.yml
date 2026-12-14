@@ -74,14 +74,23 @@ jobs:
         run: |
           python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
           import glob, xml.etree.ElementTree as ET
+          import sys
           t = f = e = s = 0; failed = []
           for p in glob.glob("target/surefire-reports/TEST-*.xml"):
               r = ET.parse(p).getroot()
               t += int(r.get("tests", 0)); f += int(r.get("failures", 0))
               e += int(r.get("errors", 0)); s += int(r.get("skipped", 0))
               for c in r.iter("testcase"):
-                  if c.find("failure") is not None or c.find("error") is not None:
-                      failed.append(f'{c.get("classname")}.{c.get("name")}')
+                  bad = c.find("failure")
+                  if bad is None:
+                      bad = c.find("error")
+                  if bad is not None:
+                      name = f'{c.get("classname")}.{c.get("name")}'
+                      failed.append(name)
+                      # Annotation hiện trên trang PR và đọc được qua API công khai, không cần tải log
+                      msg = (bad.get("message") or bad.get("type") or "")[:600]
+                      msg = msg.replace("%", "%25").replace("\r", "").replace("\n", "%0A")
+                      print(f"::error title={name}::{msg}", file=sys.stderr)
           print("### Kết quả test\n")
           print("| Tổng | Pass | Fail | Error | Skip |\n|---|---|---|---|---|")
           print(f"| {t} | {t-f-e-s} | {f} | {e} | {s} |")

@@ -47,7 +47,7 @@ public class TicketController {
         this.gates = gates;
     }
 
-    @Operation(summary = "Mua vé", description = "Vé theo thời gian (periods = số tháng với vé tháng) hoặc vé lượt (originStationId, destinationStationId; giá theo km). Thanh toán SEPAY_QR.")
+    @Operation(summary = "Mua vé", description = "Vé theo thời gian (periods = số tháng với vé tháng) hoặc vé lượt (originStationId, destinationStationId; giá theo km). Thanh toán VNPAY (trả về paymentUrl để mở trang VNPay) hoặc SEPAY_QR.")
     @PreAuthorize("hasAuthority('TICKET_BUY')")
     @PostMapping("/tickets")
     @ResponseStatus(HttpStatus.CREATED)

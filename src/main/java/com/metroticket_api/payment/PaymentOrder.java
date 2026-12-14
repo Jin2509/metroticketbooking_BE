@@ -13,7 +13,10 @@ import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Table;
 import jakarta.persistence.Version;
 
-/** Một lần thanh toán bằng QR: khách chuyển khoản đúng số tiền với nội dung chứa {@code orderCode}. */
+/**
+ * Một đơn chờ thanh toán qua cổng: chuyển khoản VietQR (SePay, nội dung chứa {@code orderCode}) hoặc VNPay
+ * ({@code vnp_TxnRef = orderCode}).
+ */
 @Entity
 @Table(name = "payment_order")
 public class PaymentOrder {
@@ -53,6 +56,16 @@ public class PaymentOrder {
     @Column(name = "sepay_transaction_id")
     private Long sepayTransactionId;
 
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 20)
+    private PaymentMethod method = PaymentMethod.SEPAY_QR;
+
+    @Column(name = "payment_url", columnDefinition = "TEXT")
+    private String paymentUrl;
+
+    @Column(name = "gateway_txn_no", length = 50)
+    private String gatewayTxnNo;
+
     @Version
     @Column(nullable = false)
     private long version;
@@ -68,6 +81,15 @@ public class PaymentOrder {
 
     public PaymentOrder(String orderCode, UUID userId, PaymentPurpose purpose, String referenceId, int amountVnd,
             Instant expiresAt) {
+        this(orderCode, userId, purpose, referenceId, amountVnd, expiresAt, PaymentMethod.SEPAY_QR);
+    }
+
+    public PaymentOrder(String orderCode, UUID userId, PaymentPurpose purpose, String referenceId, int amountVnd,
+            Instant expiresAt, PaymentMethod method) {
+        if (method == null || !method.isGateway()) {
+            throw new IllegalArgumentException("Đơn thanh toán chỉ dùng cho SEPAY_QR hoặc VNPAY");
+        }
+        this.method = method;
         this.id = UUID.randomUUID();
         this.orderCode = orderCode;
         this.userId = userId;
@@ -97,6 +119,18 @@ public class PaymentOrder {
         paidAt = at;
     }
 
+    /** VNPay báo thành công: {@code transactionNo} là vnp_TransactionNo. */
+    public void markPaidByVnpay(int amount, String transactionNo, Instant at) {
+        status = PaymentOrderStatus.PAID;
+        paidAmountVnd = amount;
+        gatewayTxnNo = transactionNo;
+        paidAt = at;
+    }
+
+    public void attachPaymentUrl(String url) {
+        this.paymentUrl = url;
+    }
+
     public void expire() {
         status = PaymentOrderStatus.EXPIRED;
     }
@@ -117,4 +151,7 @@ public class PaymentOrder {
     public Integer getPaidAmountVnd() { return paidAmountVnd; }
     public Long getSepayTransactionId() { return sepayTransactionId; }
     public Instant getCreatedAt() { return createdAt; }
+    public PaymentMethod getMethod() { return method; }
+    public String getPaymentUrl() { return paymentUrl; }
+    public String getGatewayTxnNo() { return gatewayTxnNo; }
 }

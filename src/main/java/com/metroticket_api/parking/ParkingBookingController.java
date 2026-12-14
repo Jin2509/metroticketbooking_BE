@@ -44,7 +44,7 @@ public class ParkingBookingController {
 
     /**
      * qrToken: nội dung QR của lượt đặt chỗ hoặc vé tháng. Khi cho xe ra: plateNumber (nếu gửi) phải khớp biển số đã
-     * đăng ký; paymentMethod là cách thu phí quá giờ (mặc định tiền mặt, không nhận SEPAY_QR).
+     * đăng ký; paymentMethod là cách thu phí quá giờ (mặc định tiền mặt, không nhận VNPAY, SEPAY_QR).
      */
     public record ScanRequest(@NotBlank @Size(max = 64) String qrToken, @Size(max = 20) String plateNumber,
             PaymentMethod paymentMethod) {

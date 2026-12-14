@@ -68,7 +68,7 @@ import com.metroticket_api.user.UserStatus;
         com.metroticket_api.student.StudentVerificationService.class,
         com.metroticket_api.green.GreenJourneyService.class, MapService.class, TicketService.class, TicketProductService.class,
         GateService.class, PaymentService.class, StaffStationService.class, RolePermissionCache.class,
-        ParkingService.class, com.metroticket_api.payment.PaymentOrderService.class, TicketPaymentFulfiller.class,
+        ParkingService.class, com.metroticket_api.payment.PaymentOrderService.class, com.metroticket_api.payment.VnpayClient.class, TicketPaymentFulfiller.class,
         com.metroticket_api.parking.ParkingPassPaymentFulfiller.class,
         com.metroticket_api.system.SystemParamService.class, com.metroticket_api.audit.AuditLogService.class,
         com.metroticket_api.loyalty.LoyaltyService.class, com.metroticket_api.ticket.FareService.class })
@@ -78,7 +78,7 @@ class TicketParkingIntegrationTest {
     static final Instant NOW = Instant.parse("2026-11-07T03:00:00Z");
 
     @TestConfiguration(proxyBeanMethods = false)
-    @org.springframework.boot.context.properties.EnableConfigurationProperties({ com.metroticket_api.payment.PaymentProps.class,
+    @org.springframework.boot.context.properties.EnableConfigurationProperties({ com.metroticket_api.payment.PaymentProps.class, com.metroticket_api.payment.VnpayProps.class,
             com.metroticket_api.ai.GeminiProps.class })
     static class Config {
         @Bean

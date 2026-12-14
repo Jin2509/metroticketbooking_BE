@@ -301,9 +301,9 @@ public class ParkingService {
     public MonthlyPassResponse buyMonthlyPass(BuyMonthlyPassRequest request) {
         UUID userId = CurrentUser.id();
         PaymentMethod method = request.paymentMethod();
-        boolean qr = method == PaymentMethod.SEPAY_QR;
+        boolean qr = method != null && method.isGateway();
         if (!qr && !(method.isMockOnline() && paymentProps.mockEnabled())) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Mua vé tháng online chỉ hỗ trợ thanh toán SEPAY_QR");
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Mua vé tháng online chỉ hỗ trợ thanh toán VNPAY hoặc SEPAY_QR");
         }
         ParkingLot lot = requireLot(request.lotId());
         if (lot.getStatus() != ParkingLotStatus.ACTIVE) {
@@ -337,7 +337,7 @@ public class ParkingService {
             pass.awaitPayment();
             passes.save(pass);
             PaymentOrder order = paymentOrders.createOrder(userId, PaymentPurpose.PARKING_MONTHLY_PASS,
-                    pass.getId().toString(), pass.getPriceVnd());
+                    pass.getId().toString(), pass.getPriceVnd(), method);
             return toPassResponse(pass, now, paymentOrders.instructionOf(order));
         }
         passes.save(pass);

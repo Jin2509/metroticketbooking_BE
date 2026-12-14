@@ -5,7 +5,7 @@
 #   2. sudo mkdir -p /opt/metroticket && sudo chown deploy: /opt/metroticket
 #   3. Tạo /opt/metroticket/.env (chmod 600) theo .env.example của repo, với giá trị production:
 #      DB_URL, DB_USERNAME, DB_PASSWORD, REDIS_PASSWORD, JWT_SECRET_KEY, EMAIL_VERIFICATION_HASH_KEY,
-#      MAIL_*, SMTP_FROM_ADDRESS, ADMIN_EMAIL, ADMIN_PASSWORD, APP_CORS_ALLOWED_ORIGINS, SEPAY_*, GEOAPIFY_API_KEY, ...
+#      MAIL_*, SMTP_FROM_ADDRESS, ADMIN_EMAIL, ADMIN_PASSWORD, APP_CORS_ALLOWED_ORIGINS, VNPAY_*, SEPAY_*, GEOAPIFY_API_KEY, ...
 #      Không bật SEED_DEMO_DATA hay PAYMENT_MOCK_ENABLED trên production.
 #   4. Đặt reverse proxy (Caddy/Nginx) có HTTPS trỏ vào 127.0.0.1:8080.
 #

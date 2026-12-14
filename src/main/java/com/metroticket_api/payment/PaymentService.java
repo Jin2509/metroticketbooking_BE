@@ -11,8 +11,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 /**
- * Ghi nhận thanh toán. Chưa tích hợp cổng thanh toán thật: giao dịch online được coi là thành công ngay
- * (provider_ref dạng MOCK-...). Khi tích hợp VNPay/MoMo chỉ cần thay phần charge/refund ở đây.
+ * Ghi nhận thanh toán. Thu tại chỗ (tiền mặt, thẻ POS) ghi ngay qua {@link #charge}; thanh toán online đi qua cổng
+ * (VNPay, SePay) chỉ được ghi khi cổng báo về ({@link #recordVnpay}, {@link #recordSepay}).
  * Chạy trong transaction của nghiệp vụ gọi tới để vé/lượt gửi xe và giao dịch cùng thành công hoặc cùng huỷ.
  */
 @Service
@@ -35,10 +35,10 @@ public class PaymentService {
         if (method == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Phải chọn phương thức thanh toán");
         }
-        if (method == PaymentMethod.SEPAY_QR) {
-            // Tiền chuyển khoản chỉ được ghi nhận khi SePay báo về (PaymentOrderService), không ghi "đã thu" trước
+        if (method.isGateway()) {
+            // Tiền qua cổng chỉ được ghi nhận khi cổng báo về (PaymentOrderService), không ghi "đã thu" trước
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "SEPAY_QR không dùng để thu tại chỗ; chọn CASH hoặc CARD");
+                    method + " không dùng để thu tại chỗ; chọn CASH hoặc CARD");
         }
         if (amountVnd < 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Số tiền thanh toán không hợp lệ");
@@ -58,9 +58,19 @@ public class PaymentService {
                 ref.length() > 100 ? ref.substring(0, 100) : ref, clock.instant()));
     }
 
+    /** Ghi nhận tiền VNPay đã trừ của khách (gọi khi IPN/return báo thành công). */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public PaymentTransaction recordVnpay(UUID userId, PaymentPurpose purpose, String referenceId, int amountVnd,
+            String transactionNo, String bankTranNo) {
+        String ref = "VNPAY-" + transactionNo + (bankTranNo == null || bankTranNo.isBlank() ? "" : "/" + bankTranNo);
+        return payments.save(new PaymentTransaction(userId, purpose, referenceId, amountVnd, PaymentMethod.VNPAY,
+                ref.length() > 100 ? ref.substring(0, 100) : ref, clock.instant()));
+    }
+
     /**
      * Hoàn các giao dịch thành công của một tham chiếu; trả về tổng tiền. Giao dịch giả lập/thẻ được coi là hoàn ngay;
-     * chuyển khoản (SePay) không hoàn tự động được nên chuyển REFUND_PENDING để kế toán chuyển trả rồi xác nhận.
+     * chuyển khoản (SePay) và VNPay chưa gọi API hoàn tiền tự động nên chuyển REFUND_PENDING để kế toán hoàn
+     * (chuyển trả hoặc thao tác hoàn trên cổng VNPay) rồi xác nhận.
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public RefundSummary refundAll(PaymentPurpose purpose, String referenceId) {
@@ -69,7 +79,7 @@ public class PaymentService {
         int total = 0;
         boolean pending = false;
         for (PaymentTransaction payment : succeeded) {
-            if (payment.getMethod() == PaymentMethod.SEPAY_QR || payment.getMethod() == PaymentMethod.CASH) {
+            if (payment.getMethod().isGateway() || payment.getMethod() == PaymentMethod.CASH) {
                 payment.markRefundPending();
                 pending = true;
             } else {

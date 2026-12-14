@@ -100,13 +100,15 @@ public class TicketProductService {
         TicketProduct product = new TicketProduct(code, request.name().trim(), blankToNull(request.description()),
                 request.durationUnit(), request.durationValue(), request.priceVnd(), maxPeriods, window,
                 request.status(), actor);
+        product.setCpointReward(request.cpointReward() == null ? 0 : request.cpointReward());
         validate(product);
         if (product.getStatus() == ProductStatus.ACTIVE) {
             ensureNoActiveDuplicate(product);
         }
         products.saveAndFlush(product);
         audit(product, Action.CREATED, actor, "code=" + code + ", thời lượng=" + product.durationLabel()
-                + ", giá=" + product.getPriceVnd() + ", tối đa " + maxPeriods + " kỳ, trạng thái=" + product.getStatus());
+                + ", giá=" + product.getPriceVnd() + ", tối đa " + maxPeriods + " kỳ, CPoint " + product.getCpointReward()
+                + ", trạng thái=" + product.getStatus());
         return ProductResponse.of(product, false);
     }
 
@@ -118,10 +120,11 @@ public class TicketProductService {
         int displayPrice = Math.max(1, params.intValue(SystemParamKey.FARE_MIN_VND));
         TicketProduct product = TicketProduct.singleJourney(code, request.name().trim(), blankToNull(request.description()),
                 displayPrice, request.status(), actor);
+        product.setCpointReward(request.cpointReward() == null ? 0 : request.cpointReward());
         products.saveAndFlush(product);
         params.createFarePerKm(code, product.getName(), request.farePerKmVnd());
         audit(product, Action.CREATED, actor, "code=" + code + ", vé lượt, đơn giá " + request.farePerKmVnd()
-                + " đ/km, trạng thái=" + product.getStatus());
+                + " đ/km, CPoint " + product.getCpointReward() + ", trạng thái=" + product.getStatus());
         return ProductResponse.of(product, false);
     }
 
@@ -167,6 +170,11 @@ public class TicketProductService {
         if (request.activationWindowDays() != null && request.activationWindowDays() != product.getActivationWindowDays()) {
             changes.add("hạn kích hoạt: " + product.getActivationWindowDays() + " → " + request.activationWindowDays() + " ngày");
             product.setActivationWindowDays(request.activationWindowDays());
+        }
+        if (request.cpointReward() != null && request.cpointReward() != product.getCpointReward()) {
+            // Chỉ áp dụng cho vé kích hoạt sau thời điểm sửa
+            changes.add("CPoint khi mua: " + product.getCpointReward() + " → " + request.cpointReward());
+            product.setCpointReward(request.cpointReward());
         }
         if (changes.isEmpty()) {
             return ProductResponse.of(product, sold);

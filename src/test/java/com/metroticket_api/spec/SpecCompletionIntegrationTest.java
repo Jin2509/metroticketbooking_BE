@@ -102,7 +102,7 @@ import com.metroticket_api.user.UserStatus;
         com.metroticket_api.notification.NotificationDispatcher.class,
         com.metroticket_api.student.StudentVerificationService.class,
         com.metroticket_api.green.GreenJourneyService.class, MapService.class, TicketService.class, GateService.class,
-        PaymentService.class, PaymentOrderService.class, TicketPaymentFulfiller.class, ParkingPassPaymentFulfiller.class,
+        PaymentService.class, PaymentOrderService.class, com.metroticket_api.payment.VnpayClient.class, TicketPaymentFulfiller.class, ParkingPassPaymentFulfiller.class,
         ParkingBookingPaymentFulfiller.class, ParkingBookingService.class, ParkingService.class, StaffStationService.class,
         RolePermissionCache.class, SystemParamService.class, com.metroticket_api.audit.AuditLogService.class,
         LoyaltyService.class, com.metroticket_api.ticket.FareService.class, TicketPriceService.class, ReconciliationService.class, IncidentService.class,
@@ -122,7 +122,7 @@ class SpecCompletionIntegrationTest {
     }
 
     @TestConfiguration(proxyBeanMethods = false)
-    @EnableConfigurationProperties({ PaymentProps.class, com.metroticket_api.ai.GeminiProps.class })
+    @EnableConfigurationProperties({ PaymentProps.class, com.metroticket_api.payment.VnpayProps.class, com.metroticket_api.ai.GeminiProps.class })
     static class Config {
         @Bean
         com.metroticket_api.notification.push.PushSender pushSender() {
@@ -270,26 +270,46 @@ class SpecCompletionIntegrationTest {
     @Test
     void cannotUseMorePointsThanBalanceOrMaxDiscount() {
         grantPoints(passenger, 30000);
-        assertThatThrownBy(() -> tickets.purchase(new PurchaseTicketRequest("MONTH_1", 1, PaymentMethod.SEPAY_QR, null, 20001)))
+        assertThatThrownBy(() -> tickets.purchase(new PurchaseTicketRequest("MONTH_1", 1, PaymentMethod.SEPAY_QR, null, 21000)))
                 .isInstanceOf(ResponseStatusException.class).hasMessageContaining("tối đa 20000 điểm");
 
         UUID poor = newUser();
         loginAs(poor, "TICKET_BUY");
-        assertThatThrownBy(() -> tickets.purchase(new PurchaseTicketRequest("DAY_1", 1, PaymentMethod.SEPAY_QR, null, 500)))
+        assertThatThrownBy(() -> tickets.purchase(new PurchaseTicketRequest("DAY_1", 1, PaymentMethod.SEPAY_QR, null, 1000)))
                 .isInstanceOf(ResponseStatusException.class).hasMessageContaining("tối đa 0 điểm");
     }
 
     @Test
-    void pointsMustDiscountAtLeast500Dong() {
-        grantPoints(passenger, 3000);
-        assertThatThrownBy(() -> tickets.purchase(new PurchaseTicketRequest("DAY_1", 1, PaymentMethod.SEPAY_QR, null, 499)))
-                .isInstanceOf(ResponseStatusException.class).hasMessageContaining("từ 500 đồng trở lên");
-        assertThat(loyalty.summary(passenger).pointsBalance()).as("bị từ chối thì không trừ điểm").isEqualTo(3000);
+    void pointsAreRedeemedInBlocksOf1000PointsFor1000Dong() {
+        grantPoints(passenger, 3500);
+        for (int points : new int[] { 500, 1500 }) {
+            assertThatThrownBy(() -> tickets.purchase(new PurchaseTicketRequest("DAY_1", 1, PaymentMethod.SEPAY_QR, null, points)))
+                    .isInstanceOf(ResponseStatusException.class).hasMessageContaining("bội số 1000 điểm");
+        }
+        assertThat(loyalty.summary(passenger).pointsBalance()).as("bị từ chối thì không trừ điểm").isEqualTo(3500);
+        assertThat(loyalty.summary(passenger).redeemablePoints()).as("3500 điểm chỉ dùng được 3000").isEqualTo(3000);
 
-        TicketResponse bought = tickets.purchase(new PurchaseTicketRequest("DAY_1", 1, PaymentMethod.SEPAY_QR, null, 500));
-        assertThat(bought.pointsUsed()).isEqualTo(500);
-        assertThat(loyalty.summary(passenger).pointsBalance()).isEqualTo(2500);
-        assertThat(loyalty.summary(passenger).minDiscountVnd()).isEqualTo(500);
+        TicketResponse bought = tickets.purchase(new PurchaseTicketRequest("DAY_1", 1, PaymentMethod.SEPAY_QR, null, 1000));
+        assertThat(bought.pointsUsed()).isEqualTo(1000);
+        assertThat(bought.priceVnd()).as("1000 điểm giảm 1.000 đồng").isEqualTo(39000);
+        var summary = loyalty.summary(passenger);
+        assertThat(summary.pointsBalance()).isEqualTo(2500);
+        assertThat(summary.redeemStepPoints()).isEqualTo(1000);
+        assertThat(summary.minDiscountVnd()).isEqualTo(1000);
+    }
+
+    @Test
+    void buyingTicketsEarnsPointsPerTicketTypeOnce() {
+        assertThat(products.findByCode("DAY_1").orElseThrow().getCpointReward()).isEqualTo(100);
+        assertThat(products.findByCode("SINGLE").orElseThrow().getCpointReward()).isEqualTo(30);
+
+        UUID dayTicket = UUID.randomUUID();
+        loyalty.earnForTicketPurchase(passenger, dayTicket, 100, "Vé 1 ngày");
+        loyalty.earnForTicketPurchase(passenger, dayTicket, 100, "Vé 1 ngày");
+        loyalty.earnForTicketPurchase(passenger, UUID.randomUUID(), 30, "Vé lượt");
+        var summary = loyalty.summary(passenger);
+        assertThat(summary.pointsBalance()).as("mỗi vé chỉ cộng một lần").isEqualTo(130);
+        assertThat(summary.lifetimePoints()).isEqualTo(130);
     }
 
     @Test

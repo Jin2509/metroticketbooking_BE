@@ -64,6 +64,10 @@ public class TicketProduct {
     @Column(name = "single_journey", nullable = false)
     private boolean singleJourney;
 
+    /** Số CPoint cộng cho mỗi kỳ vé khi vé được kích hoạt (đã thanh toán). */
+    @Column(name = "cpoint_reward", nullable = false)
+    private int cpointReward;
+
     @Column(name = "created_by", updatable = false)
     private UUID createdBy;
 
@@ -129,6 +133,7 @@ public class TicketProduct {
     public boolean isSingleJourney() { return singleJourney; }
     public int getMaxPeriods() { return maxPeriods; }
     public int getActivationWindowDays() { return activationWindowDays; }
+    public int getCpointReward() { return cpointReward; }
     public ProductStatus getStatus() { return status; }
     public UUID getCreatedBy() { return createdBy; }
     public UUID getUpdatedBy() { return updatedBy; }
@@ -142,6 +147,7 @@ public class TicketProduct {
     public void setPriceVnd(int priceVnd) { this.priceVnd = priceVnd; }
     public void setMaxPeriods(int maxPeriods) { this.maxPeriods = maxPeriods; }
     public void setActivationWindowDays(int days) { this.activationWindowDays = days; }
+    public void setCpointReward(int points) { this.cpointReward = points; }
     public void setStatus(ProductStatus status) { this.status = status; }
     public void setUpdatedBy(UUID updatedBy) { this.updatedBy = updatedBy; }
 

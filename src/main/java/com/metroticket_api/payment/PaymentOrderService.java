@@ -9,6 +9,7 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.regex.Matcher;
@@ -21,6 +22,8 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 import org.springframework.web.server.ResponseStatusException;
 
 import com.metroticket_api.security.CurrentUser;
@@ -29,7 +32,14 @@ import com.metroticket_api.system.SystemParamService;
 import com.metroticket_api.ticket.SecureCodes;
 
 /**
- * Thanh toán chuyển khoản bằng mã VietQR, SePay báo kết quả qua webhook.
+ * Thanh toán online qua cổng: VNPay (mặc định) hoặc chuyển khoản VietQR báo về qua SePay.
+ *
+ * <pre>
+ * Mua vé (VNPAY) → vé PENDING_PAYMENT + đơn PENDING kèm paymentUrl (link VNPay đã ký, hết hạn cùng đơn)
+ *   → app mở paymentUrl → khách trả bằng thẻ ATM/QR/thẻ quốc tế trên trang VNPay
+ *   → VNPay gọi IPN (và chuyển trình duyệt về trang return) → kiểm chữ ký + số tiền → đơn PAID, vé ACTIVE
+ *   → khách huỷ/thất bại trên VNPay → đơn CANCELLED, nhả chỗ giữ
+ * </pre>
  *
  * <pre>
  * Mua vé (SEPAY_QR) → vé PENDING_PAYMENT + đơn PENDING (mã MTQxxxxxxxx, hết hạn theo tham số PAYMENT_QR_TTL_MINUTES)
@@ -58,17 +68,47 @@ public class PaymentOrderService {
      * màn sau khi thanh toán xong (kể cả khi mở lại app giữa chừng).
      */
     public record PaymentInstruction(String orderCode, int amountVnd, PaymentOrderStatus status, Instant expiresAt,
-            /* Chuỗi VietQR để app tự vẽ; null khi đơn không còn chờ hoặc không biết mã BIN của ngân hàng */
+            /* SePay: chuỗi VietQR để app tự vẽ; null khi đơn không còn chờ, đơn VNPay hoặc không biết mã BIN */
             String qrContent,
-            /* Ảnh chỉ có mã QR (không kèm ngân hàng, số tài khoản, tên người nhận) */
+            /* SePay: ảnh chỉ có mã QR (không kèm ngân hàng, số tài khoản, tên người nhận) */
             String qrImageUrl,
-            Instant paidAt, PaymentPurpose purpose, String referenceId) {
+            Instant paidAt, PaymentPurpose purpose, String referenceId,
+            /* Cổng thanh toán của đơn: VNPAY hoặc SEPAY_QR */
+            PaymentMethod method,
+            /* VNPay: link trang thanh toán để app mở bằng trình duyệt; null khi đơn không còn chờ */
+            String paymentUrl) {
     }
+
+    /** Kết quả xử lý một lần VNPay báo về. {@code rspCode}/{@code message} là nội dung trả lời IPN theo tài liệu VNPay. */
+    public record VnpayOutcome(String rspCode, String message, String orderCode, PaymentOrderStatus status,
+            String responseCode) {
+        static VnpayOutcome of(String rspCode, String message) {
+            return new VnpayOutcome(rspCode, message, null, null, null);
+        }
+    }
+
+    /** Mô tả vnp_ResponseCode thường gặp (bảng mã lỗi trong tài liệu VNPay). */
+    static final Map<String, String> VNPAY_CODES = Map.ofEntries(
+            Map.entry("00", "Giao dịch thành công"),
+            Map.entry("07", "Trừ tiền thành công nhưng giao dịch bị nghi ngờ"),
+            Map.entry("09", "Thẻ/tài khoản chưa đăng ký InternetBanking"),
+            Map.entry("10", "Xác thực thông tin thẻ/tài khoản sai quá 3 lần"),
+            Map.entry("11", "Hết hạn chờ thanh toán"),
+            Map.entry("12", "Thẻ/tài khoản bị khoá"),
+            Map.entry("13", "Nhập sai mật khẩu OTP"),
+            Map.entry("24", "Khách hàng huỷ giao dịch"),
+            Map.entry("51", "Tài khoản không đủ số dư"),
+            Map.entry("65", "Tài khoản vượt hạn mức giao dịch trong ngày"),
+            Map.entry("75", "Ngân hàng thanh toán đang bảo trì"),
+            Map.entry("79", "Nhập sai mật khẩu thanh toán quá số lần quy định"),
+            Map.entry("99", "Lỗi khác"));
 
     private final PaymentOrderRepository orders;
     private final SepayTransactionRepository sepayTransactions;
     private final PaymentService payments;
     private final PaymentProps.Sepay sepay;
+    private final VnpayClient vnpay;
+    private final VnpayTransactionRepository vnpayTransactions;
     private final Map<PaymentPurpose, PaymentFulfiller> fulfillers = new EnumMap<>(PaymentPurpose.class);
     private final Pattern codePattern;
     private final Clock clock;
@@ -77,7 +117,10 @@ public class PaymentOrderService {
 
     public PaymentOrderService(PaymentOrderRepository orders, SepayTransactionRepository sepayTransactions,
             PaymentService payments, PaymentProps props, List<PaymentFulfiller> fulfillerBeans, Clock clock,
-            com.metroticket_api.notification.NotificationDispatcher notifier, SystemParamService params) {
+            com.metroticket_api.notification.NotificationDispatcher notifier, SystemParamService params,
+            VnpayClient vnpay, VnpayTransactionRepository vnpayTransactions) {
+        this.vnpay = vnpay;
+        this.vnpayTransactions = vnpayTransactions;
         this.notifier = notifier;
         this.params = params;
         this.orders = orders;
@@ -92,11 +135,23 @@ public class PaymentOrderService {
 
     // ===================== Tạo đơn / xem / huỷ =====================
 
-    /** Gọi trong transaction mua vé: tạo đơn chờ thanh toán cho hàng hoá {@code referenceId}. */
+    /**
+     * Gọi trong transaction mua vé: tạo đơn chờ thanh toán cho hàng hoá {@code referenceId} qua cổng {@code method}
+     * (VNPAY hoặc SEPAY_QR).
+     */
     @Transactional(propagation = Propagation.MANDATORY)
-    public PaymentOrder createOrder(UUID userId, PaymentPurpose purpose, String referenceId, int amountVnd) {
-        if (!sepay.enabled() || sepay.accountNumber().isBlank() || sepay.bank().isBlank()) {
-            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Thanh toán QR chưa được cấu hình");
+    public PaymentOrder createOrder(UUID userId, PaymentPurpose purpose, String referenceId, int amountVnd,
+            PaymentMethod method) {
+        if (method == PaymentMethod.VNPAY) {
+            if (!vnpay.configured()) {
+                throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Thanh toán VNPay chưa được cấu hình");
+            }
+        } else if (method == PaymentMethod.SEPAY_QR) {
+            if (!sepay.enabled() || sepay.accountNumber().isBlank() || sepay.bank().isBlank()) {
+                throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Thanh toán QR chưa được cấu hình");
+            }
+        } else {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Phương thức " + method + " không qua cổng thanh toán");
         }
         if (amountVnd <= 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Số tiền thanh toán phải lớn hơn 0");
@@ -109,14 +164,34 @@ public class PaymentOrderService {
         do {
             code = SecureCodes.humanCode(sepay.codePrefix().toUpperCase(Locale.ROOT), CODE_SUFFIX_LENGTH);
         } while (orders.existsByOrderCode(code));
-        return orders.save(new PaymentOrder(code, userId, purpose, referenceId, amountVnd,
-                clock.instant().plus(Duration.ofMinutes(params.intValue(SystemParamKey.PAYMENT_QR_TTL_MINUTES)))));
+        Instant now = clock.instant();
+        PaymentOrder order = new PaymentOrder(code, userId, purpose, referenceId, amountVnd,
+                now.plus(Duration.ofMinutes(params.intValue(SystemParamKey.PAYMENT_QR_TTL_MINUTES))), method);
+        if (method == PaymentMethod.VNPAY) {
+            order.attachPaymentUrl(vnpay.buildPaymentUrl(code, amountVnd, now, order.getExpiresAt(), clientIp()));
+        }
+        return orders.save(order);
+    }
+
+    /** IP của khách gửi sang VNPay (bắt buộc). Sau reverse proxy thì lấy IP đầu tiên trong X-Forwarded-For. */
+    private static String clientIp() {
+        if (!(RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attrs)) {
+            return "127.0.0.1";
+        }
+        var request = attrs.getRequest();
+        String forwarded = request.getHeader("X-Forwarded-For");
+        String ip = forwarded != null && !forwarded.isBlank() ? forwarded.split(",")[0].trim() : request.getRemoteAddr();
+        if (ip == null || ip.isBlank() || ip.equals("0:0:0:0:0:0:0:1") || ip.equals("::1")) {
+            return "127.0.0.1";
+        }
+        return ip.length() > 45 ? ip.substring(0, 45) : ip;
     }
 
     public PaymentInstruction instructionOf(PaymentOrder order) {
         String url = null;
         String content = null;
-        if (order.getStatus() == PaymentOrderStatus.PENDING) {
+        boolean pending = order.getStatus() == PaymentOrderStatus.PENDING;
+        if (pending && order.getMethod() == PaymentMethod.SEPAY_QR) {
             url = sepay.qrImageUrl()
                     + "?acc=" + encode(sepay.accountNumber())
                     + "&bank=" + encode(sepay.bank())
@@ -128,7 +203,8 @@ public class PaymentOrderService {
                     .orElse(null);
         }
         return new PaymentInstruction(order.getOrderCode(), order.getAmountVnd(), order.getStatus(),
-                order.getExpiresAt(), content, url, order.getPaidAt(), order.getPurpose(), order.getReferenceId());
+                order.getExpiresAt(), content, url, order.getPaidAt(), order.getPurpose(), order.getReferenceId(),
+                order.getMethod(), pending ? order.getPaymentUrl() : null);
     }
 
     @Transactional(readOnly = true)
@@ -209,20 +285,33 @@ public class PaymentOrderService {
         order.markPaid(paid, payload.id(), now);
         payments.recordSepay(order.getUserId(), order.getPurpose(), order.getReferenceId(), paid, payload.id(),
                 payload.referenceCode());
+        String failure = deliver(order, paid, now, "SePay " + payload.id());
+        if (failure != null) {
+            tx.resolve(SepayResult.NEEDS_REFUND, order.getId(), failure);
+            return tx.getResult();
+        }
+        tx.resolve(SepayResult.MATCHED, order.getId(), null);
+        return tx.getResult();
+    }
+
+    /**
+     * Đơn đã nhận đủ tiền: giao vé/lượt gửi xe/vé tháng rồi báo khách. Không giao được thì chuyển giao dịch sang chờ
+     * hoàn và trả về lý do; thành công trả null.
+     */
+    private String deliver(PaymentOrder order, int paid, Instant now, String source) {
         String failure;
         try {
             failure = fulfiller(order).fulfil(order, now);
         } catch (RuntimeException e) {
-            // Không để exception rollback cả bản ghi giao dịch: SePay sẽ gửi lại mãi mà tiền khách không được ghi nhận
-            log.error("SePay {}: lỗi khi kích hoạt đơn {}", payload.id(), order.getOrderCode(), e);
+            // Không để exception rollback cả bản ghi giao dịch: cổng sẽ gửi lại mãi mà tiền khách không được ghi nhận
+            log.error("{}: lỗi khi kích hoạt đơn {}", source, order.getOrderCode(), e);
             failure = "Lỗi hệ thống khi kích hoạt (" + e.getClass().getSimpleName() + ")";
         }
         if (failure != null) {
             payments.refundAll(order.getPurpose(), order.getReferenceId());
-            tx.resolve(SepayResult.NEEDS_REFUND, order.getId(), failure);
             notifyPayment(order, "Đã nhận " + paid + " đ nhưng không kích hoạt được",
                     "Đơn " + order.getOrderCode() + ": " + failure + ". Vui lòng liên hệ bộ phận hỗ trợ.", "PAYMENT_REFUND:", false);
-            return tx.getResult();
+            return failure;
         }
         notifyPayment(order, "Thanh toán thành công", "Đã nhận " + paid + " đ cho đơn " + order.getOrderCode() + ". "
                 + switch (order.getPurpose()) {
@@ -230,8 +319,99 @@ public class PaymentOrderService {
                     case PARKING_BOOKING -> "Lượt gửi xe đã được xác nhận.";
                     default -> "Vé tháng gửi xe đã được kích hoạt.";
                 }, "PAYMENT_PAID:", true);
-        tx.resolve(SepayResult.MATCHED, order.getId(), null);
-        return tx.getResult();
+        return null;
+    }
+
+    // ===================== VNPay =====================
+
+    /**
+     * Xử lý kết quả VNPay báo về (IPN hoặc trang return), idempotent: IPN gửi lại, hoặc cả IPN lẫn return cùng tới, chỉ
+     * giao hàng một lần (khoá dòng đơn + so vnp_TransactionNo đã lưu).
+     */
+    @Transactional
+    public VnpayOutcome handleVnpay(Map<String, String> p, VnpayTransaction.Source source) {
+        if (!vnpay.verify(p)) {
+            log.warn("VNPay {}: sai chữ ký (txnRef={})", source, p.get("vnp_TxnRef"));
+            return VnpayOutcome.of("97", "Invalid signature");
+        }
+        long amount;
+        try {
+            amount = Long.parseLong(p.getOrDefault("vnp_Amount", "")) / 100;
+        } catch (NumberFormatException e) {
+            return VnpayOutcome.of("04", "Invalid amount");
+        }
+        String code = normalize(p.get("vnp_TxnRef"));
+        String responseCode = p.get("vnp_ResponseCode");
+        String txnNo = p.get("vnp_TransactionNo");
+        boolean success = "00".equals(responseCode) && "00".equals(p.getOrDefault("vnp_TransactionStatus", responseCode));
+        Instant now = clock.instant();
+
+        Optional<PaymentOrder> found = orders.findByOrderCodeForUpdate(code)
+                .filter(o -> o.getMethod() == PaymentMethod.VNPAY);
+        if (found.isEmpty()) {
+            vnpayTransactions.save(new VnpayTransaction(p, amount, source, now)
+                    .resolve(VnpayResult.UNMATCHED, null, "Không có đơn VNPay " + code));
+            return VnpayOutcome.of("01", "Order not found");
+        }
+        PaymentOrder order = found.get();
+        if (order.getStatus() == PaymentOrderStatus.PAID && Objects.equals(order.getGatewayTxnNo(), txnNo)) {
+            // VNPay gửi lại IPN, hoặc IPN tới sau trang return: đã xử lý rồi
+            return outcome("02", "Order already confirmed", order, responseCode);
+        }
+        if (amount != order.getAmountVnd()) {
+            vnpayTransactions.save(new VnpayTransaction(p, amount, source, now).resolve(VnpayResult.AMOUNT_MISMATCH,
+                    order.getId(), "VNPay báo " + amount + " đ, đơn cần " + order.getAmountVnd() + " đ"));
+            return outcome("04", "Invalid amount", order, responseCode);
+        }
+        if (order.getStatus() != PaymentOrderStatus.PENDING) {
+            if (success) {
+                String reason = switch (order.getStatus()) {
+                    case PAID -> "Đơn đã được thanh toán bằng giao dịch khác";
+                    case EXPIRED -> "Thanh toán xong sau khi đơn đã hết hạn";
+                    default -> "Đơn đã bị huỷ trước khi thanh toán xong";
+                };
+                vnpayTransactions.save(new VnpayTransaction(p, amount, source, now)
+                        .resolve(VnpayResult.NEEDS_REFUND, order.getId(), reason));
+                notifyPayment(order, "Đã nhận " + amount + " đ, đang chờ hoàn tiền", "Đơn " + order.getOrderCode()
+                        + ": " + reason.toLowerCase(Locale.ROOT) + ". Bộ phận hỗ trợ sẽ hoàn lại khoản này cho bạn.",
+                        "PAYMENT_REFUND:VNPAY-" + txnNo + ":", true);
+            }
+            return outcome("02", "Order already confirmed", order, responseCode);
+        }
+        if (!success) {
+            order.cancel();
+            fulfiller(order).release(order);
+            String reason = VNPAY_CODES.getOrDefault(responseCode, "Mã lỗi " + responseCode);
+            vnpayTransactions.save(new VnpayTransaction(p, amount, source, now)
+                    .resolve(VnpayResult.FAILED, order.getId(), responseCode + ": " + reason));
+            notifyPayment(order, "Thanh toán chưa thành công", "Đơn " + order.getOrderCode() + " đã huỷ ("
+                    + reason.toLowerCase(Locale.ROOT) + "). Bạn có thể đặt lại.", "PAYMENT_FAILED:", false);
+            return outcome("00", "Confirm Success", order, responseCode);
+        }
+
+        int paid = Math.toIntExact(amount);
+        order.markPaidByVnpay(paid, txnNo, now);
+        payments.recordVnpay(order.getUserId(), order.getPurpose(), order.getReferenceId(), paid, txnNo,
+                p.get("vnp_BankTranNo"));
+        String failure = deliver(order, paid, now, "VNPay " + txnNo);
+        vnpayTransactions.save(new VnpayTransaction(p, amount, source, now).resolve(
+                failure == null ? VnpayResult.MATCHED : VnpayResult.NEEDS_REFUND, order.getId(), failure));
+        return outcome("00", "Confirm Success", order, responseCode);
+    }
+
+    /** Trang return khi không ghi nhận kết quả ở đó (chỉ tin IPN): kiểm chữ ký rồi đọc trạng thái đơn hiện tại. */
+    @Transactional(readOnly = true)
+    public VnpayOutcome peekVnpay(Map<String, String> p) {
+        if (!vnpay.verify(p)) {
+            return VnpayOutcome.of("97", "Invalid signature");
+        }
+        return orders.findByOrderCode(normalize(p.get("vnp_TxnRef")))
+                .map(o -> outcome("00", "OK", o, p.get("vnp_ResponseCode")))
+                .orElse(VnpayOutcome.of("01", "Order not found"));
+    }
+
+    private static VnpayOutcome outcome(String rspCode, String message, PaymentOrder order, String responseCode) {
+        return new VnpayOutcome(rspCode, message, order.getOrderCode(), order.getStatus(), responseCode);
     }
 
     /** Ưu tiên field {@code code} SePay đã tách; ngân hàng có thể chèn ký tự nên dò lại trong content. */

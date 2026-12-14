@@ -39,6 +39,8 @@ public class SecurityConfig {
     static final String AUTH_PATH = "/api/auth/";
     static final String PUBLIC_PATH = "/api/v1/public/";
     static final String SEPAY_WEBHOOK_PATH = "/api/v1/payments/sepay/webhook";
+    static final String VNPAY_IPN_PATH = "/api/v1/payments/vnpay/ipn";
+    static final String VNPAY_RETURN_PATH = "/api/v1/payments/vnpay/return";
 
     @Bean
     public SecurityFilterChain apiSecurity(HttpSecurity http, RoleAuthoritiesConverter authoritiesConverter)
@@ -64,6 +66,8 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.POST, AUTH_PATH + "**").permitAll()
                 // SePay gọi webhook không có JWT; xác thực bằng API key/HMAC trong SepayWebhookController
                 .requestMatchers(HttpMethod.POST, SEPAY_WEBHOOK_PATH).permitAll()
+                // VNPay gọi IPN và chuyển trình duyệt khách về trang return: không có JWT, xác thực bằng chữ ký vnp_SecureHash
+                .requestMatchers(HttpMethod.GET, VNPAY_IPN_PATH, VNPAY_RETURN_PATH).permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/content/banners", "/api/content/banners/*/image",
                         "/api/v1/announcements/*/image").permitAll()
                 .requestMatchers("/api/**").authenticated()
@@ -91,7 +95,8 @@ public class SecurityConfig {
             String context = request.getContextPath();
             boolean publicGet = "GET".equalsIgnoreCase(request.getMethod()) && uri.startsWith(context + PUBLIC_PATH);
             // Header Authorization của webhook là "Apikey ...", không phải Bearer JWT
-            boolean webhook = uri.equals(context + SEPAY_WEBHOOK_PATH);
+            boolean webhook = uri.equals(context + SEPAY_WEBHOOK_PATH) || uri.equals(context + VNPAY_IPN_PATH)
+                    || uri.equals(context + VNPAY_RETURN_PATH);
             return uri.startsWith(context + AUTH_PATH) || publicGet || webhook ? null : delegate.resolve(request);
         };
     }

@@ -81,7 +81,7 @@ import com.metroticket_api.user.UserStatus;
 @Import({ StudentAndGreenJourneyIntegrationTest.Config.class,
         com.metroticket_api.notification.NotificationDispatcher.class, StudentVerificationService.class,
         StudentPolicyService.class, StudentVerificationProcessor.class, TicketService.class, PaymentService.class,
-        PaymentOrderService.class, TicketPaymentFulfiller.class, GateService.class, StaffStationService.class,
+        PaymentOrderService.class, com.metroticket_api.payment.VnpayClient.class, TicketPaymentFulfiller.class, GateService.class, StaffStationService.class,
         RolePermissionCache.class, MapService.class, GreenJourneyService.class,
         com.metroticket_api.system.SystemParamService.class, com.metroticket_api.audit.AuditLogService.class,
         com.metroticket_api.loyalty.LoyaltyService.class, com.metroticket_api.ticket.FareService.class })
@@ -118,7 +118,7 @@ class StudentAndGreenJourneyIntegrationTest {
     }
 
     @TestConfiguration(proxyBeanMethods = false)
-    @EnableConfigurationProperties({ PaymentProps.class, GeminiProps.class })
+    @EnableConfigurationProperties({ PaymentProps.class, com.metroticket_api.payment.VnpayProps.class, GeminiProps.class })
     static class Config {
         @Bean
         com.metroticket_api.notification.push.PushSender pushSender() {

@@ -5,6 +5,8 @@ import java.util.UUID;
 
 import org.springframework.stereotype.Component;
 
+import org.springframework.context.ApplicationEventPublisher;
+
 import com.metroticket_api.loyalty.LoyaltyService;
 import com.metroticket_api.payment.PaymentFulfiller;
 import com.metroticket_api.payment.PaymentOrder;
@@ -16,10 +18,12 @@ public class TicketPaymentFulfiller implements PaymentFulfiller {
 
     private final TicketRepository tickets;
     private final LoyaltyService loyalty;
+    private final ApplicationEventPublisher events;
 
-    public TicketPaymentFulfiller(TicketRepository tickets, LoyaltyService loyalty) {
+    public TicketPaymentFulfiller(TicketRepository tickets, LoyaltyService loyalty, ApplicationEventPublisher events) {
         this.tickets = tickets;
         this.loyalty = loyalty;
+        this.events = events;
     }
 
     @Override
@@ -36,8 +40,11 @@ public class TicketPaymentFulfiller implements PaymentFulfiller {
         if (ticket.getPriceVnd() != order.getAmountVnd()) {
             return "Số tiền đơn không khớp giá vé";
         }
-        return ticket.confirmPayment(now) ? null
-                : "Vé không còn kích hoạt được (" + ticket.getStatus() + ", hạn " + ticket.getValidUntil() + ")";
+        if (!ticket.confirmPayment(now)) {
+            return "Vé không còn kích hoạt được (" + ticket.getStatus() + ", hạn " + ticket.getValidUntil() + ")";
+        }
+        events.publishEvent(TicketService.purchaseReward(ticket));
+        return null;
     }
 
     @Override
