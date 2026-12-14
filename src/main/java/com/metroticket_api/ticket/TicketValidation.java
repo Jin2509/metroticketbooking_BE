@@ -78,4 +78,5 @@ public class TicketValidation {
     public String getReason() { return reason; }
     public UUID getValidatedBy() { return validatedBy; }
     public Instant getValidatedAt() { return validatedAt; }
+    public Integer getFareDifferenceVnd() { return fareDifferenceVnd; }
 }

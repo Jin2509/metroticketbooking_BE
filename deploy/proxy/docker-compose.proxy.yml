@@ -1,0 +1,28 @@
+# Caddy reverse proxy dùng chung cho backend (127.0.0.1:8080) và website (127.0.0.1:3000).
+# Cài một lần trên VPS (xem docs/DEPLOY.md):
+#   sudo mkdir -p /opt/metroticket-proxy && cd /opt/metroticket-proxy
+#   (chép Caddyfile + docker-compose.proxy.yml vào đây, tạo .env có API_DOMAIN, WEB_DOMAIN, ACME_EMAIL)
+#   docker compose -f docker-compose.proxy.yml up -d
+# Sửa Caddyfile xong: docker compose -f docker-compose.proxy.yml exec caddy caddy reload --config /etc/caddy/Caddyfile
+name: metroticket-proxy
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    # network host: Caddy gọi thẳng 127.0.0.1:8080 / :3000 mà backend, web đã mở chỉ cho localhost
+    network_mode: host
+    env_file: .env
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  caddy_data:
+  caddy_config:

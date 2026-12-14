@@ -1,7 +1,6 @@
 package com.metroticket_api.external.bus;
 
 import java.math.BigDecimal;
-import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.List;
@@ -29,10 +28,29 @@ public class BusController {
 
     private final BusService service;
     private final BusScheduleClient scheduleClient;
+    private final BusDepartureService departures;
 
-    public BusController(BusService service, BusScheduleClient scheduleClient) {
+    public BusController(BusService service, BusScheduleClient scheduleClient, BusDepartureService departures) {
         this.service = service;
         this.scheduleClient = scheduleClient;
+        this.departures = departures;
+    }
+
+    /**
+     * Xe buýt sắp đến các trạm trong 500 m quanh ga: mỗi tuyến/chiều một dòng, kèm tối đa 3 giờ tới trạm dự kiến
+     * trong hôm nay và giãn cách. Tuyến đã hết chuyến bị bỏ; chuyến gần nhất lên đầu.
+     */
+    /** Như {@link #getDepartures} nhưng quanh vị trí người dùng. */
+    @GetMapping("/bus/departures")
+    public List<BusDepartureDto> getDeparturesNear(
+            @RequestParam @DecimalMin("-90") @DecimalMax("90") BigDecimal lat,
+            @RequestParam @DecimalMin("-180") @DecimalMax("180") BigDecimal lng) {
+        return departures.upcomingAt(lat, lng);
+    }
+
+    @GetMapping("/stations/{stationId}/bus/departures")
+    public List<BusDepartureDto> getDepartures(@PathVariable Long stationId) {
+        return departures.upcoming(stationId);
     }
 
     @GetMapping("/bus/routes")
@@ -52,8 +70,7 @@ public class BusController {
      */
     @GetMapping("/bus/routes/{route}/schedule")
     public BusScheduleDto getSchedule(@PathVariable @Pattern(regexp = "[A-Za-z0-9_-]{1,32}") String route) {
-        DayOfWeek day = LocalDate.now(VN).getDayOfWeek();
-        String serviceDay = day == DayOfWeek.SUNDAY ? "CN" : "T" + (day.getValue() + 1);
+        String serviceDay = BusDepartureService.serviceDay(LocalDate.now(VN).getDayOfWeek());
         return scheduleClient.getSchedule(service.resolveRouteId(route), serviceDay);
     }
 

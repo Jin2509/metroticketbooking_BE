@@ -64,6 +64,21 @@ public class GateService {
         this.clock = clock;
     }
 
+    /** Lịch sử soát vé hôm nay (giờ Việt Nam) của nhân viên đang đăng nhập, mới nhất trước. */
+    @Transactional(readOnly = true)
+    public java.util.List<TicketDtos.GateLogEntry> myToday() {
+        UUID operator = CurrentUser.id();
+        java.time.ZoneId vn = java.time.ZoneId.of("Asia/Ho_Chi_Minh");
+        Instant from = java.time.LocalDate.now(clock.withZone(vn)).atStartOfDay(vn).toInstant();
+        Instant to = from.plus(java.time.Duration.ofDays(1));
+        return validations.findByOperatorBetween(operator, from, to).stream()
+                .map(v -> new TicketDtos.GateLogEntry(v.getId(), v.getDirection(), v.getResult(), v.getReason(),
+                        v.getTicket() == null ? null : v.getTicket().getTicketCode(),
+                        v.getTicket() == null ? null : v.getTicket().getProduct().getName(),
+                        StationRef.of(v.getStation()), v.getFareDifferenceVnd(), v.getValidatedAt()))
+                .toList();
+    }
+
     record Decision(boolean accepted, String reason) {
         static Decision accept(String reason) {
             return new Decision(true, reason);

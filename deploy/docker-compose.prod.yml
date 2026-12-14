@@ -7,7 +7,7 @@
 #      DB_URL, DB_USERNAME, DB_PASSWORD, REDIS_PASSWORD, JWT_SECRET_KEY, EMAIL_VERIFICATION_HASH_KEY,
 #      MAIL_*, SMTP_FROM_ADDRESS, ADMIN_EMAIL, ADMIN_PASSWORD, APP_CORS_ALLOWED_ORIGINS, VNPAY_*, SEPAY_*, GEOAPIFY_API_KEY, ...
 #      Không bật SEED_DEMO_DATA hay PAYMENT_MOCK_ENABLED trên production.
-#   4. Đặt reverse proxy (Caddy/Nginx) có HTTPS trỏ vào 127.0.0.1:8080.
+#   4. Cài reverse proxy HTTPS dùng chung: deploy/proxy (Caddy, tự xin chứng chỉ), xem docs/DEPLOY.md.
 #
 # Secrets chỉ nằm trong .env trên VPS, không đi qua GitHub.
 name: metroticket

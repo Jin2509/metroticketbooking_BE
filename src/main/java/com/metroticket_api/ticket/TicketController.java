@@ -95,6 +95,13 @@ public class TicketController {
         return tickets.search(status, productCode, userId, ticketCode, pageable);
     }
 
+    @Operation(summary = "Lịch sử soát vé hôm nay của nhân viên", description = "Mọi lượt quẹt (kể cả bị từ chối) do nhân viên đang đăng nhập thực hiện từ 0h hôm nay (giờ Việt Nam), mới nhất trước.")
+    @PreAuthorize("hasAuthority('TICKET_VALIDATE')")
+    @GetMapping("/me/gate-validations")
+    public java.util.List<TicketDtos.GateLogEntry> myGateValidations() {
+        return gates.myToday();
+    }
+
     @Operation(summary = "Nhân viên quét QR: xem trước vé", description = "Cho biết thao tác tiếp theo (check-in/check-out), kết quả dự kiến và số tiền cần thu bù. Không đổi trạng thái vé.")
     @PreAuthorize("hasAuthority('TICKET_VALIDATE')")
     @PostMapping("/gates/inspect")

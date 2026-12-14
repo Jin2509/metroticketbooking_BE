@@ -119,6 +119,11 @@ public class TicketDtos {
             Instant lastEntryAt, Instant validUntil, Integer fareDifferenceVnd) {
     }
 
+    /** Một lượt soát trong lịch sử ca của nhân viên. Không có thông tin cá nhân hành khách. */
+    public record GateLogEntry(Long id, GateDirection direction, GateResult result, String reason, String ticketCode,
+            String productName, StationRef station, Integer fareDifferenceVnd, Instant validatedAt) {
+    }
+
     public record GateValidationResponse(GateResult result, String reason, GateDirection direction,
             StationRef station, String ticketCode, String productCode, TicketStatus ticketStatus,
             Instant validUntil, Instant validatedAt, Integer fareDifferenceVnd) {

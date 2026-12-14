@@ -1,0 +1,47 @@
+# Reverse proxy HTTPS cho cả hệ thống Metro trên một VPS. Caddy tự xin và gia hạn chứng chỉ Let's Encrypt.
+# Domain đọc từ /opt/metroticket-proxy/.env (API_DOMAIN, WEB_DOMAIN, ACME_EMAIL); DNS A record phải trỏ về VPS trước.
+{
+	email {$ACME_EMAIL}
+}
+
+# Backend API (+ WebSocket /ws/** cho vị trí tàu, Caddy tự nâng cấp kết nối)
+{$API_DOMAIN} {
+	encode zstd gzip
+	request_body {
+		max_size 10MB
+	}
+	# Caddy tự gửi X-Forwarded-For/-Proto; backend dùng X-Forwarded-For lấy IP khách cho VNPay
+	reverse_proxy 127.0.0.1:8080
+	# Endpoint actuator nhạy cảm không ra internet (health vẫn mở cho smoke test, uptime monitor)
+	@internal path /actuator/prometheus /actuator/env* /actuator/heapdump* /actuator/threaddump*
+	respond @internal 404
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		-Server
+	}
+	log {
+		output file /data/logs/api.log {
+			roll_size 20MiB
+			roll_keep 5
+		}
+	}
+}
+
+# Website quản trị / hành khách
+{$WEB_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:3000
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+	log {
+		output file /data/logs/web.log {
+			roll_size 20MiB
+			roll_keep 5
+		}
+	}
+}
