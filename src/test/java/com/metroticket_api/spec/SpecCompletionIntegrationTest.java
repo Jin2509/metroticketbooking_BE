@@ -97,7 +97,6 @@ import com.metroticket_api.user.UserStatus;
         "app.payment.sepay.enabled=true",
         "app.payment.sepay.bank=MBBank",
         "app.payment.sepay.account-number=0123456789",
-        "app.payment.sepay.account-holder=METRO TICKET",
         "app.payment.sepay.webhook-api-key=test-key" })
 @Import({ SpecCompletionIntegrationTest.Config.class,
         com.metroticket_api.notification.NotificationDispatcher.class,
@@ -276,8 +275,21 @@ class SpecCompletionIntegrationTest {
 
         UUID poor = newUser();
         loginAs(poor, "TICKET_BUY");
-        assertThatThrownBy(() -> tickets.purchase(new PurchaseTicketRequest("DAY_1", 1, PaymentMethod.SEPAY_QR, null, 1)))
+        assertThatThrownBy(() -> tickets.purchase(new PurchaseTicketRequest("DAY_1", 1, PaymentMethod.SEPAY_QR, null, 500)))
                 .isInstanceOf(ResponseStatusException.class).hasMessageContaining("tối đa 0 điểm");
+    }
+
+    @Test
+    void pointsMustDiscountAtLeast500Dong() {
+        grantPoints(passenger, 3000);
+        assertThatThrownBy(() -> tickets.purchase(new PurchaseTicketRequest("DAY_1", 1, PaymentMethod.SEPAY_QR, null, 499)))
+                .isInstanceOf(ResponseStatusException.class).hasMessageContaining("từ 500 đồng trở lên");
+        assertThat(loyalty.summary(passenger).pointsBalance()).as("bị từ chối thì không trừ điểm").isEqualTo(3000);
+
+        TicketResponse bought = tickets.purchase(new PurchaseTicketRequest("DAY_1", 1, PaymentMethod.SEPAY_QR, null, 500));
+        assertThat(bought.pointsUsed()).isEqualTo(500);
+        assertThat(loyalty.summary(passenger).pointsBalance()).isEqualTo(2500);
+        assertThat(loyalty.summary(passenger).minDiscountVnd()).isEqualTo(500);
     }
 
     @Test

@@ -24,8 +24,13 @@ import org.springframework.web.util.UriComponentsBuilder;
 public class GeoapifyFacilityClient implements FacilityProvider {
 
     private static final Logger log = LoggerFactory.getLogger(GeoapifyFacilityClient.class);
-    private static final String ALL_CATEGORIES =
-            "catering,commercial,education,entertainment,healthcare,leisure,parking,public_transport,tourism";
+    static final int MAX_LIMIT = 100;
+    /** Chế độ "Tất cả": mọi nhóm trừ OTHER (quá rộng), gộp trong một lần gọi. */
+    private static final String ALL_CATEGORIES = java.util.Arrays.stream(FacilityCategory.values())
+            .filter(category -> category != FacilityCategory.OTHER)
+            .flatMap(category -> category.geoapifyCategories().stream())
+            .distinct()
+            .collect(java.util.stream.Collectors.joining(","));
 
     private final RestTemplate restTemplate;
     private final String baseUrl;
@@ -48,8 +53,8 @@ public class GeoapifyFacilityClient implements FacilityProvider {
         if (lat == null || lng == null) {
             return List.of();
         }
-        if (limit <= 0 || limit > 50) {
-            throw new IllegalArgumentException("Geoapify result limit must be between 1 and 50");
+        if (limit <= 0 || limit > MAX_LIMIT) {
+            throw new IllegalArgumentException("Geoapify result limit must be between 1 and " + MAX_LIMIT);
         }
         if (apiKey == null || apiKey.isBlank()) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
@@ -59,6 +64,9 @@ public class GeoapifyFacilityClient implements FacilityProvider {
         URI uri = UriComponentsBuilder.fromUriString(baseUrl + placesPath)
                 .queryParam("categories", categoriesFor(category))
                 .queryParam("filter", "circle:" + lng + "," + lat + "," + radiusMeters)
+                // Không có bias thì Geoapify không ưu tiên điểm gần ga, kết quả bị cắt theo limit có thể bỏ sót chỗ gần.
+                .queryParam("bias", "proximity:" + lng + "," + lat)
+                .queryParam("lang", "vi")
                 .queryParam("limit", limit)
                 .queryParam("apiKey", apiKey)
                 .build()
@@ -100,21 +108,8 @@ public class GeoapifyFacilityClient implements FacilityProvider {
                 && feature.longitude() != null;
     }
 
-    private String categoriesFor(FacilityCategory category) {
-        if (category == null) {
-            return ALL_CATEGORIES;
-        }
-        return switch (category) {
-            case FOOD -> "catering";
-            case HEALTH -> "healthcare";
-            case EDUCATION -> "education";
-            case SHOP -> "commercial";
-            case PARK -> "leisure";
-            case BANK -> "office.financial";
-            case TRANSPORT -> "public_transport,parking";
-            case ENTERTAINMENT -> "entertainment,tourism,accommodation";
-            case OTHER -> "activity,building,heritage,man_made,natural,office,production,religion";
-        };
+    private static String categoriesFor(FacilityCategory category) {
+        return category == null ? ALL_CATEGORIES : String.join(",", category.geoapifyCategories());
     }
 
     private static String normalizeBaseUrl(String value) {

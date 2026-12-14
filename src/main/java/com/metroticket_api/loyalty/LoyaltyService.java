@@ -39,7 +39,7 @@ public class LoyaltyService {
     }
 
     public record Summary(int pointsBalance, int lifetimePoints, TierView tier, TierView nextTier, int maxDiscountVnd,
-            int pointsPerCheckIn) {
+            int pointsPerCheckIn, int minDiscountVnd) {
     }
 
     static final String TRIP_REFERENCE = "GREEN_TRIP";
@@ -71,7 +71,8 @@ public class LoyaltyService {
         int lifetime = account == null ? 0 : account.getLifetimePoints();
         List<MembershipTier> active = activeTiers();
         return new Summary(balance, lifetime, TierView.of(tierFor(active, lifetime)), TierView.of(nextTier(active, lifetime)),
-                params.intValue(SystemParamKey.CPOINT_MAX_DISCOUNT_VND), params.intValue(SystemParamKey.CPOINT_PER_CHECKIN));
+                params.intValue(SystemParamKey.CPOINT_MAX_DISCOUNT_VND), params.intValue(SystemParamKey.CPOINT_PER_CHECKIN),
+                params.intValue(SystemParamKey.CPOINT_MIN_DISCOUNT_VND));
     }
 
     @Transactional(readOnly = true)
@@ -124,7 +125,8 @@ public class LoyaltyService {
     }
 
     /**
-     * Trừ điểm vào đơn trong transaction đặt vé.
+     * Trừ điểm vào đơn trong transaction đặt vé. Đã dùng điểm thì phải giảm ít nhất
+     * {@link SystemParamKey#CPOINT_MIN_DISCOUNT_VND} đồng.
      *
      * @return số tiền được giảm (bằng số điểm); 0 nếu không dùng điểm
      */
@@ -132,6 +134,11 @@ public class LoyaltyService {
     public int redeem(UUID userId, int points, int amountVnd, String referenceType, String referenceId) {
         if (points <= 0) {
             return 0;
+        }
+        int minUsable = params.intValue(SystemParamKey.CPOINT_MIN_DISCOUNT_VND);
+        if (points < minUsable) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Dùng CPoint phải giảm từ " + minUsable + " đồng trở lên");
         }
         LoyaltyAccount account = lockAccount(userId);
         int maxUsable = Math.min(account.getPointsBalance(),

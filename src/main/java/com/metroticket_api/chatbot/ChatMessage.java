@@ -46,6 +46,10 @@ public class ChatMessage {
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
+    /** JSON danh sách MapItem mà câu trả lời nhắc tới; null nếu không có. */
+    @Column(name = "map_items", columnDefinition = "TEXT")
+    private String mapItems;
+
     protected ChatMessage() {
     }
 
@@ -56,6 +60,10 @@ public class ChatMessage {
         this.actionCalled = actionCalled;
         this.responseTimeMs = responseTimeMs;
         this.createdAt = createdAt;
+    }
+
+    void attachMapItems(String json) {
+        mapItems = json;
     }
 
     void rate(Feedback value) {
@@ -69,4 +77,5 @@ public class ChatMessage {
     public String getActionCalled() { return actionCalled; }
     public Feedback getFeedback() { return feedback; }
     public Instant getCreatedAt() { return createdAt; }
+    public String getMapItems() { return mapItems; }
 }

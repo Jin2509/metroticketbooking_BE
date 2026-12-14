@@ -1,9 +1,12 @@
 package com.metroticket_api.chatbot;
 
-import java.util.LinkedHashMap;
+import java.text.Normalizer;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -13,9 +16,12 @@ import org.springframework.data.domain.PageRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import com.metroticket_api.external.GeoDistance;
+import com.metroticket_api.external.MapItem;
 import com.metroticket_api.external.bus.BusService;
 import com.metroticket_api.external.facility.FacilityService;
 import com.metroticket_api.external.facility.GeoapifyGeocodingClient;
@@ -49,6 +55,9 @@ import tools.jackson.databind.JsonNode;
  * <p>{@code find_place_and_nearest_stations} geocodes địa danh qua Geoapify rồi tìm ga
  * ACTIVE gần tọa độ bằng khoảng cách đường thẳng. Kết quả mơ hồ trả
  * {@code CLARIFICATION_REQUIRED}, để người dùng xác nhận thay vì tự chọn địa danh.
+ *
+ * <p>Kết quả mỗi hàm có thể kèm khoá {@value #MAP_ITEMS_KEY}: danh sách {@link MapItem} (ga, địa danh, tiện ích,
+ * trạm bus) mà {@link ChatbotService} tách ra trả cho frontend để bấm xem trên bản đồ; khoá này không gửi cho mô hình.
  */
 @Component
 public class ChatbotTools {
@@ -60,6 +69,13 @@ public class ChatbotTools {
     private static final int MAX_GEOCODE_CHOICES = 5;
     private static final int MAX_STATION_DISTANCE_METERS = 5000;
     private static final double AMBIGUOUS_CONFIDENCE_GAP = 0.15;
+    /** Dưới ngưỡng này mới hỏi lại; Geoapify thường cho 0.5–0.8 với tên địa danh tiếng Việt viết tắt. */
+    private static final double MIN_CONFIDENT_SCORE = 0.5;
+    /** Hai kết quả gần nhau hơn mức này coi là cùng một nơi, không hỏi lại. */
+    private static final double SAME_PLACE_METERS = 1000;
+    private static final int MAX_STATION_MATCHES = 3;
+    static final String MAP_ITEMS_KEY = "mapItems";
+    private static final Set<String> STATION_PREFIXES = Set.of("ga", "tram", "nha ga", "station", "metro", "ga metro");
 
     private final TicketProductService products;
     private final TicketRepository tickets;
@@ -125,34 +141,40 @@ public class ChatbotTools {
 
     /** Lỗi tool được trả thành dữ liệu rõ ràng để chatbot không suy đoán kết quả. */
     public Map<String, Object> execute(String name, JsonNode args, UUID userId) {
+        List<MapItem> mapItems = new ArrayList<>();
         try {
-            if ("find_place_and_nearest_stations".equals(name)) {
-                return Map.of("result", locatePlace(text(args, "place_name")));
+            Object result = "find_place_and_nearest_stations".equals(name)
+                    ? locatePlace(text(args, "place_name"), mapItems)
+                    : readOnly.execute(status -> run(name, args, userId, mapItems));
+            Map<String, Object> response = new LinkedHashMap<>();
+            response.put("result", result);
+            if (!mapItems.isEmpty()) {
+                response.put(MAP_ITEMS_KEY, List.copyOf(mapItems));
             }
-            return Map.of("result", readOnly.execute(status -> run(name, args, userId)));
+            return response;
         } catch (RuntimeException e) {
             log.warn("Chatbot tool {} failed: {}", name, e.getMessage());
             return Map.of("error", "Không lấy được dữ liệu");
         }
     }
 
-    private Object run(String name, JsonNode args, UUID userId) {
+    private Object run(String name, JsonNode args, UUID userId, List<MapItem> mapItems) {
         return switch (name) {
             case "get_ticket_prices" -> products.listActive();
-            case "get_single_fare" -> fare(text(args, "from_station"), text(args, "to_station"));
-            case "search_route" -> route(text(args, "from_station"), text(args, "to_station"));
-            case "get_next_trains" -> nextTrains(text(args, "station"));
+            case "get_single_fare" -> fare(text(args, "from_station"), text(args, "to_station"), mapItems);
+            case "search_route" -> route(text(args, "from_station"), text(args, "to_station"), mapItems);
+            case "get_next_trains" -> nextTrains(text(args, "station"), mapItems);
             case "get_operation_schedule" -> operationSchedule(text(args, "line_name"));
             case "get_service_announcements" ->
                 serviceAnnouncements(text(args, "line_name"), text(args, "station_name"));
-            case "get_nearby_places" -> nearby(text(args, "station"));
+            case "get_nearby_places" -> nearby(text(args, "station"), mapItems);
             case "get_my_tickets" -> myTickets(userId);
             case "get_my_points" -> loyalty.summary(userId);
             default -> Map.of("message", "Hàm không được hỗ trợ");
         };
     }
 
-    private Map<String, Object> locatePlace(String query) {
+    private Map<String, Object> locatePlace(String query, List<MapItem> mapItems) {
         List<PlaceCandidate> candidates = geocoding.search(query).stream().limit(MAX_GEOCODE_CHOICES).toList();
         if (candidates.isEmpty()) {
             return Map.of("status", "NOT_FOUND", "query", query == null ? "" : query);
@@ -161,24 +183,54 @@ public class ChatbotTools {
             return Map.of("status", "CLARIFICATION_REQUIRED", "query", query,
                     "choices", candidates.stream().map(this::placeChoice).toList());
         }
-
-        return resolveSelectedPlace(candidates.get(0));
-    }
-
-    public Map<String, Object> resolveSelectedPlace(PlaceCandidate selected) {
-        List<Map<String, Object>> nearbyStations = nearestStations(selected);
-        if (nearbyStations.isEmpty()) {
-            return Map.of("status", "NO_NEARBY_STATION", "place", selected.formatted(),
-                    "message", "Không có ga metro đang hoạt động trong bán kính 5 km");
+        Map<String, Object> resolved = resolveSelectedPlace(candidates.get(0));
+        if (resolved.get(MAP_ITEMS_KEY) instanceof List<?> items) {
+            items.stream().filter(MapItem.class::isInstance).map(MapItem.class::cast).forEach(mapItems::add);
         }
-        return Map.of("status", "RESOLVED", "place", selected.formatted(),
-                "distanceType", "STRAIGHT_LINE", "nearestStations", nearbyStations);
+        Map<String, Object> withoutItems = new LinkedHashMap<>(resolved);
+        withoutItems.remove(MAP_ITEMS_KEY);
+        return withoutItems;
     }
 
+    /**
+     * Tra ga gần địa danh đã chốt. Kết quả kèm {@value #MAP_ITEMS_KEY} (địa danh + các ga gần) để hiển thị
+     * trên bản đồ; nơi gọi tự tách khoá này ra trước khi gửi cho mô hình.
+     */
+    public Map<String, Object> resolveSelectedPlace(PlaceCandidate selected) {
+        List<Map.Entry<Station, Double>> nearby = nearestStationEntries(selected);
+        List<MapItem> items = new ArrayList<>();
+        items.add(MapItem.place(selected.name(), selected.formatted(), selected.latitude(), selected.longitude()));
+        nearby.forEach(entry -> items.add(MapItem.station(entry.getKey(), (double) Math.round(entry.getValue()))));
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("place", selected.formatted());
+        if (nearby.isEmpty()) {
+            result.put("status", "NO_NEARBY_STATION");
+            result.put("message", "Không có ga metro đang hoạt động trong bán kính 5 km");
+        } else {
+            result.put("status", "RESOLVED");
+            result.put("distanceType", "STRAIGHT_LINE");
+            result.put("nearestStations", nearby.stream().map(ChatbotTools::stationSummary).toList());
+        }
+        result.put(MAP_ITEMS_KEY, List.copyOf(items));
+        return result;
+    }
+
+    /**
+     * Chỉ hỏi lại khi kết quả đầu thật sự kém tin cậy, hoặc hai kết quả đầu sát điểm nhau mà lại ở hai nơi khác nhau.
+     * Hai kết quả cách nhau dưới 1 km (cùng một toà nhà/khu) không cần hỏi.
+     */
     private boolean isAmbiguous(List<PlaceCandidate> candidates) {
-        return candidates.get(0).confidence() < 0.8
-                || (candidates.size() > 1
-                        && candidates.get(0).confidence() - candidates.get(1).confidence() <= AMBIGUOUS_CONFIDENCE_GAP);
+        PlaceCandidate top = candidates.get(0);
+        if (top.confidence() < MIN_CONFIDENT_SCORE) {
+            return true;
+        }
+        if (candidates.size() < 2) {
+            return false;
+        }
+        PlaceCandidate second = candidates.get(1);
+        return top.confidence() - second.confidence() <= AMBIGUOUS_CONFIDENCE_GAP
+                && GeoDistance.meters(top.latitude(), top.longitude(), second.latitude(), second.longitude())
+                        > SAME_PLACE_METERS;
     }
 
     private Map<String, Object> placeChoice(PlaceCandidate candidate) {
@@ -188,70 +240,89 @@ public class ChatbotTools {
         choice.put("latitude", candidate.latitude());
         choice.put("longitude", candidate.longitude());
         choice.put("confidence", candidate.confidence());
-        choice.put("nearestStations", nearestStations(candidate));
+        choice.put("nearestStations", nearestStationEntries(candidate).stream()
+                .map(ChatbotTools::stationSummary).toList());
         return choice;
     }
 
-    private List<Map<String, Object>> nearestStations(PlaceCandidate place) {
+    private List<Map.Entry<Station, Double>> nearestStationEntries(PlaceCandidate place) {
         return stations.findByStatus(StationStatus.ACTIVE).stream()
-                .map(station -> Map.entry(station, distanceMeters(
-                        place.latitude().doubleValue(), place.longitude().doubleValue(),
-                        station.getLatitude().doubleValue(), station.getLongitude().doubleValue())))
+                .filter(station -> station.getLatitude() != null && station.getLongitude() != null)
+                .map(station -> Map.entry(station, GeoDistance.meters(place.latitude(), place.longitude(),
+                        station.getLatitude(), station.getLongitude())))
                 .filter(entry -> entry.getValue() <= MAX_STATION_DISTANCE_METERS)
-                .sorted(Comparator.comparingDouble(Map.Entry::getValue))
+                .sorted(Map.Entry.comparingByValue())
                 .limit(3)
-                .map(entry -> {
-                    Map<String, Object> station = new LinkedHashMap<>();
-                    station.put("name", entry.getKey().getNameStation());
-                    station.put("code", entry.getKey().getCode());
-                    station.put("distanceMeters", Math.round(entry.getValue()));
-                    if (entry.getKey().getDistrict() != null) {
-                        station.put("district", entry.getKey().getDistrict());
-                    }
-                    return station;
-                })
                 .toList();
     }
 
-    private static double distanceMeters(double lat1, double lon1, double lat2, double lon2) {
-        double dLat = Math.toRadians(lat2 - lat1);
-        double dLon = Math.toRadians(lon2 - lon1);
-        double a = Math.sin(dLat / 2) * Math.sin(dLat / 2)
-                + Math.cos(Math.toRadians(lat1)) * Math.cos(Math.toRadians(lat2))
-                * Math.sin(dLon / 2) * Math.sin(dLon / 2);
-        return 6_371_000 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    private static Map<String, Object> stationSummary(Map.Entry<Station, Double> entry) {
+        Map<String, Object> station = new LinkedHashMap<>();
+        station.put("name", entry.getKey().getNameStation());
+        station.put("code", entry.getKey().getCode());
+        station.put("distanceMeters", Math.round(entry.getValue()));
+        if (entry.getKey().getDistrict() != null) {
+            station.put("district", entry.getKey().getDistrict());
+        }
+        return station;
     }
 
-    private Object fare(String from, String to) {
-        Optional<Station> origin = station(from);
-        Optional<Station> destination = station(to);
-        if (origin.isEmpty() || destination.isEmpty()) {
-            return Map.of("message", "Không tìm thấy ga");
+    private Object fare(String from, String to, List<MapItem> mapItems) {
+        StationMatch origin = station(from);
+        StationMatch destination = station(to);
+        Optional<Map<String, Object>> problem = stationProblem(origin, "from_station")
+                .or(() -> stationProblem(destination, "to_station"));
+        if (problem.isPresent()) {
+            return problem.get();
         }
-        return fares.quote(origin.get().getId(), destination.get().getId())
-                .<Object>map(q -> q).orElse(Map.of("message", "Không tìm thấy lộ trình"));
+        mapItems.add(MapItem.station(origin.single(), null));
+        mapItems.add(MapItem.station(destination.single(), null));
+        return fares.quote(origin.single().getId(), destination.single().getId())
+                .<Object>map(q -> q).orElse(Map.of("status", "NO_ROUTE", "message", "Không tìm thấy lộ trình"));
     }
 
-    private Object route(String from, String to) {
-        Optional<Station> origin = station(from);
-        Optional<Station> destination = station(to);
-        if (origin.isEmpty() || destination.isEmpty()) {
-            return Map.of("message", "Không tìm thấy ga");
+    private Object route(String from, String to, List<MapItem> mapItems) {
+        StationMatch origin = station(from);
+        StationMatch destination = station(to);
+        Optional<Map<String, Object>> problem = stationProblem(origin, "from_station")
+                .or(() -> stationProblem(destination, "to_station"));
+        if (problem.isPresent()) {
+            return problem.get();
         }
-        RoutePlanner.Journey journey = map.route(origin.get().getId(), destination.get().getId(), RoutePlanner.Optimize.SHORTEST);
-        return journey;
+        mapItems.add(MapItem.station(origin.single(), null));
+        mapItems.add(MapItem.station(destination.single(), null));
+        try {
+            RoutePlanner.Journey journey = map.route(origin.single().getId(), destination.single().getId(),
+                    RoutePlanner.Optimize.SHORTEST);
+            return journey == null ? Map.of("status", "NO_ROUTE", "message", "Không tìm thấy lộ trình") : journey;
+        } catch (ResponseStatusException exception) {
+            // Không có đường nối giữa hai ga là kết quả hợp lệ, không phải lỗi hệ thống.
+            return Map.of("status", "NO_ROUTE", "message",
+                    exception.getReason() == null ? "Không tìm thấy lộ trình" : exception.getReason());
+        }
     }
 
-    private Object nextTrains(String name) {
-        Optional<Station> found = station(name);
-        if (found.isEmpty()) {
-            return Map.of("message", "Không tìm thấy ga");
+    /** Ga trung chuyển có nhiều tuyến: trả giờ tàu của từng tuyến thay vì chỉ tuyến đầu tiên. */
+    private Object nextTrains(String name, List<MapItem> mapItems) {
+        StationMatch found = station(name);
+        Optional<Map<String, Object>> problem = stationProblem(found, "station");
+        if (problem.isPresent()) {
+            return problem.get();
         }
-        List<LineStation> lines = lineStations.findByStationId(found.get().getId());
+        Station station = found.single();
+        mapItems.add(MapItem.station(station, null));
+        List<LineStation> lines = lineStations.findByStationId(station.getId());
         if (lines.isEmpty()) {
-            return Map.of("message", "Ga chưa thuộc tuyến nào");
+            return Map.of("status", "NO_LINE", "message", "Ga chưa thuộc tuyến nào");
         }
-        return trainPositions.getArrivals(lines.get(0).getLine().getCode(), found.get().getCode(), 3);
+        Map<String, Object> byLine = new LinkedHashMap<>();
+        for (LineStation lineStation : lines) {
+            String lineCode = lineStation.getLine().getCode();
+            if (!byLine.containsKey(lineCode)) {
+                byLine.put(lineCode, trainPositions.getArrivals(lineCode, station.getCode(), 3));
+            }
+        }
+        return Map.of("station", station.getNameStation(), "arrivalsByLine", byLine);
     }
 
     private Map<String, Object> operationSchedule(String name) {
@@ -303,8 +374,9 @@ public class ChatbotTools {
             lineId = matches.get(0).getId();
         }
         if (stationName != null && !stationName.isBlank()) {
-            List<Station> matches = stations.searchByNameAndStatus(
-                    stationName.trim(), StationStatus.ACTIVE, PageRequest.of(0, 3)).getContent();
+            List<Station> matches = findStations(stationName).stream()
+                    .filter(station -> station.getStatus() == StationStatus.ACTIVE)
+                    .toList();
             if (matches.isEmpty()) {
                 return Map.of("status", "STATION_NOT_FOUND", "query", stationName);
             }
@@ -368,14 +440,41 @@ public class ChatbotTools {
         return summary;
     }
 
-    private Object nearby(String name) {
-        Optional<Station> found = station(name);
-        if (found.isEmpty()) {
-            return Map.of("message", "Không tìm thấy ga");
+    /** Tiện ích và bus lấy riêng: một nguồn lỗi vẫn trả được nguồn còn lại, và báo rõ phần nào không có dữ liệu. */
+    private Object nearby(String name, List<MapItem> mapItems) {
+        StationMatch found = station(name);
+        Optional<Map<String, Object>> problem = stationProblem(found, "station");
+        if (problem.isPresent()) {
+            return problem.get();
         }
+        Station station = found.single();
+        mapItems.add(MapItem.station(station, 0.0));
         Map<String, Object> result = new LinkedHashMap<>();
-        result.put("facilities", facilities.getNearbyFacilities(found.get().getId(), null, NEARBY_RADIUS_METERS).stream().limit(MAX_ITEMS).toList());
-        result.put("busStops", buses.getNearbyStops(found.get().getId(), BUS_RADIUS_KM, MAX_ITEMS));
+        result.put("station", station.getNameStation());
+        try {
+            var nearbyFacilities = facilities.getNearbyFacilities(station.getId(), null, NEARBY_RADIUS_METERS)
+                    .stream().limit(MAX_ITEMS).toList();
+            nearbyFacilities.forEach(facility -> mapItems.add(MapItem.facility(facility)));
+            result.put("facilities", nearbyFacilities.stream().map(facility -> Map.of(
+                    "name", facility.name(),
+                    "category", facility.category().name(),
+                    "distanceMeters", facility.distanceMeters())).toList());
+        } catch (RuntimeException exception) {
+            log.warn("Chatbot nearby facilities failed for station {}: {}", station.getId(), exception.getMessage());
+            result.put("facilities", "UNAVAILABLE");
+        }
+        try {
+            var stops = buses.getNearbyStops(station.getId(), BUS_RADIUS_KM, MAX_ITEMS);
+            stops.forEach(stop -> mapItems.add(MapItem.busStop(stop)));
+            result.put("busStops", stops.stream().map(stop -> Map.of(
+                    "name", stop.name(),
+                    "routes", stop.routes(),
+                    "distanceMeters", stop.distanceMeters())).toList());
+        } catch (RuntimeException exception) {
+            log.warn("Chatbot nearby bus stops failed for station {}: {}", station.getId(), exception.getMessage());
+            result.put("busStops", "UNAVAILABLE");
+        }
+        result.put("distanceType", "STRAIGHT_LINE");
         return result;
     }
 
@@ -391,11 +490,80 @@ public class ChatbotTools {
                 }).toList();
     }
 
-    private Optional<Station> station(String name) {
-        if (name == null || name.isBlank()) {
-            return Optional.empty();
+    record StationMatch(List<Station> matches) {
+        Station single() {
+            return matches.get(0);
         }
-        return stations.searchByName(name.trim(), PageRequest.of(0, 1)).stream().findFirst();
+    }
+
+    private StationMatch station(String name) {
+        return new StationMatch(findStations(name));
+    }
+
+    private static Optional<Map<String, Object>> stationProblem(StationMatch match, String argument) {
+        if (match.matches().isEmpty()) {
+            return Optional.of(Map.of("status", "STATION_NOT_FOUND", "argument", argument,
+                    "message", "Không tìm thấy ga"));
+        }
+        if (match.matches().size() > 1) {
+            return Optional.of(Map.of("status", "NEEDS_CLARIFICATION", "argument", argument,
+                    "stations", match.matches().stream()
+                            .map(station -> Map.of("name", station.getNameStation(), "code", station.getCode()))
+                            .toList()));
+        }
+        return Optional.empty();
+    }
+
+    /**
+     * Tìm ga theo mã hoặc tên, không phân biệt dấu/hoa thường, bỏ tiền tố "ga", "trạm"... Ưu tiên khớp mã, rồi
+     * khớp đúng tên, rồi tên chứa đủ các từ của truy vấn. Nhiều ga cùng khớp thì trả hết để hỏi lại người dùng.
+     */
+    List<Station> findStations(String name) {
+        String query = stripStationPrefix(normalize(name));
+        if (query.isBlank()) {
+            return List.of();
+        }
+        List<Station> all = stations.findAll();
+        List<Station> byCode = all.stream()
+                .filter(station -> station.getCode() != null && normalize(station.getCode()).equals(query))
+                .toList();
+        if (!byCode.isEmpty()) {
+            return byCode.subList(0, 1);
+        }
+        List<Station> exact = all.stream()
+                .filter(station -> stripStationPrefix(normalize(station.getNameStation())).equals(query))
+                .toList();
+        if (!exact.isEmpty()) {
+            return exact.subList(0, 1);
+        }
+        List<String> words = List.of(query.split(" "));
+        return all.stream()
+                .filter(station -> {
+                    List<String> nameWords = List.of(stripStationPrefix(normalize(station.getNameStation())).split(" "));
+                    return nameWords.containsAll(words);
+                })
+                .sorted(Comparator.comparing(station -> normalize(station.getNameStation()).length()))
+                .limit(MAX_STATION_MATCHES)
+                .toList();
+    }
+
+    private static String stripStationPrefix(String normalized) {
+        for (String prefix : List.of("nha ga ", "ga metro ", "ga ", "tram ", "station ", "metro ")) {
+            if (normalized.startsWith(prefix) && normalized.length() > prefix.length()) {
+                return normalized.substring(prefix.length());
+            }
+        }
+        return STATION_PREFIXES.contains(normalized) ? "" : normalized;
+    }
+
+    static String normalize(String value) {
+        if (value == null) {
+            return "";
+        }
+        String decomposed = Normalizer.normalize(value.replace('đ', 'd').replace('Đ', 'D'), Normalizer.Form.NFD)
+                .replaceAll("\\p{M}+", "")
+                .toLowerCase(Locale.ROOT);
+        return decomposed.replaceAll("[^a-z0-9]+", " ").trim().replaceAll("\\s+", " ");
     }
 
     private static String text(JsonNode args, String field) {

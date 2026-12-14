@@ -1,0 +1,112 @@
+# Deploy backend lên VPS qua SSH.
+#   - Tự chạy từ CI/CD sau khi push main (deploy đúng digest vừa build).
+#   - Chạy tay (Actions > Deploy > Run workflow) để deploy lại hoặc rollback về một tag cũ, vd sha-<commit>.
+#
+# Cấu hình trong Settings > Environments > production:
+#   Secrets  : SSH_HOST, SSH_USER, SSH_PRIVATE_KEY, SSH_KNOWN_HOSTS (output của `ssh-keyscan -H <host>`)
+#   Variables: SSH_PORT (mặc định 22), DEPLOY_PATH (mặc định /opt/metroticket),
+#              APP_URL (URL public của API, vd https://api.example.com; để trống thì bỏ qua smoke test)
+#   Nên bật "Required reviewers" để mỗi lần deploy production phải có người duyệt.
+name: Deploy
+
+on:
+  workflow_call:
+    inputs:
+      image:
+        description: Image đầy đủ (ghcr.io/...@sha256:...)
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag image trên GHCR cần deploy (vd sha-<commit đủ 40 ký tự>, 1.2.0, main)
+        required: true
+        default: main
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  deploy:
+    name: Deploy to VPS
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: production
+      url: ${{ vars.APP_URL }}
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false # không bao giờ cắt ngang một lần deploy đang chạy
+    env:
+      SSH_PORT: ${{ vars.SSH_PORT || '22' }}
+      DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/opt/metroticket' }}
+      APP_URL: ${{ vars.APP_URL }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: deploy
+
+      - name: Xác định image
+        env:
+          INPUT_IMAGE: ${{ inputs.image }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          if [ -n "$INPUT_IMAGE" ]; then
+            image="$INPUT_IMAGE"
+          else
+            if [[ ! "$INPUT_TAG" =~ ^[A-Za-z0-9._-]{1,128}$ ]]; then
+              echo "::error::Tag không hợp lệ: $INPUT_TAG"; exit 1
+            fi
+            image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/metroticket-api:${INPUT_TAG}"
+          fi
+          if [[ ! "$image" =~ ^ghcr\.io/[a-z0-9._/-]+(:[A-Za-z0-9._-]+|@sha256:[a-f0-9]{64})$ ]]; then
+            echo "::error::Tên image không hợp lệ: $image"; exit 1
+          fi
+          echo "IMAGE=$image" >> "$GITHUB_ENV"
+          echo "Deploy \`$image\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Cấu hình SSH
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+        run: |
+          for v in SSH_HOST SSH_USER SSH_PRIVATE_KEY SSH_KNOWN_HOSTS; do
+            [ -n "${!v}" ] || { echo "::error::Thiếu secret $v trong environment production"; exit 1; }
+          done
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/id_deploy && chmod 600 ~/.ssh/id_deploy
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          cat > ~/.ssh/config <<EOF
+          Host vps
+            HostName $SSH_HOST
+            User $SSH_USER
+            Port $SSH_PORT
+            IdentityFile ~/.ssh/id_deploy
+            IdentitiesOnly yes
+            StrictHostKeyChecking yes
+            ServerAliveInterval 30
+          EOF
+
+      - name: Chép file deploy lên VPS
+        run: |
+          ssh vps "mkdir -p '$DEPLOY_PATH'"
+          scp deploy/docker-compose.prod.yml deploy/deploy.sh "vps:$DEPLOY_PATH/"
+
+      # Token GHCR đi qua stdin, không nằm trong tham số lệnh hay biến môi trường trên VPS;
+      # deploy.sh tự logout khỏi GHCR khi xong. Token hết hạn khi job kết thúc.
+      - name: Deploy (tự rollback nếu app không healthy)
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
+        run: printf '%s\n' "$GHCR_TOKEN" | ssh vps "bash '$DEPLOY_PATH/deploy.sh' '$IMAGE' '$GHCR_USER'"
+
+      - name: Smoke test qua URL public
+        if: env.APP_URL != ''
+        run: curl -fsS --retry 10 --retry-delay 6 --retry-all-errors "${APP_URL%/}/actuator/health/readiness"
+
+      - name: Xoá khoá SSH
+        if: always()
+        run: rm -rf ~/.ssh

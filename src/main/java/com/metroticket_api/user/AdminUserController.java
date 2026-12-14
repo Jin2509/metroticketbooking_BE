@@ -35,6 +35,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
 import com.metroticket_api.auth.AuthEventService;
+import com.metroticket_api.metro.staff.StaffStationService;
 import com.metroticket_api.auth.AuthEventType;
 import com.metroticket_api.auth.LoginAttemptLimiter;
 import com.metroticket_api.auth.RefreshTokenService;
@@ -77,12 +78,13 @@ public class AdminUserController {
     private final MailTemplates mailTemplates;
     private final AuthEventService authEvents;
     private final NotificationService notifications;
+    private final StaffStationService staffStations;
     private final Clock clock;
 
     public AdminUserController(UserRepository users, RoleRepository roles, RefreshTokenService refreshTokens,
             AccessTokenDenylist denylist, LoginAttemptLimiter loginAttempts, PasswordEncoder passwordEncoder,
             ApplicationEventPublisher events, MailTemplates mailTemplates, AuthEventService authEvents,
-            NotificationService notifications, Clock clock) {
+            NotificationService notifications, StaffStationService staffStations, Clock clock) {
         this.users = users;
         this.roles = roles;
         this.refreshTokens = refreshTokens;
@@ -93,6 +95,7 @@ public class AdminUserController {
         this.mailTemplates = mailTemplates;
         this.authEvents = authEvents;
         this.notifications = notifications;
+        this.staffStations = staffStations;
         this.clock = clock;
     }
 
@@ -161,6 +164,7 @@ public class AdminUserController {
     public UserView changeRoles(@PathVariable UUID id, @Valid @RequestBody ChangeRolesRequest req) {
         User user = loadManageable(id);
         user.replaceRoles(resolveAssignableRoles(req.roles()));
+        staffStations.releaseIfNoDuty(user);
         denylist.revokeAllOfUserAfterCommit(user.getId());
         authEvents.recordByAdmin(user.getId(), AuthEventType.ROLES_CHANGED);
         notifications.notify(user.getId(), NotificationType.SYSTEM, "Vai trò đã được cập nhật",

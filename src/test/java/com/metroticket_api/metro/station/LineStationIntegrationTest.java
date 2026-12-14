@@ -158,6 +158,50 @@ class LineStationIntegrationTest {
     }
 
     @Test
+    void cannotDeleteStationThatHasParkingLotEvenAfterLeavingLine() {
+        // Seed có bãi xe PK-ST001 tại ga ST001
+        service.removeStationFromLine(lineId, ids.get("ST001"));
+
+        assertThatThrownBy(() -> service.delete(ids.get("ST001")))
+                .isInstanceOfSatisfying(ResponseStatusException.class, e -> {
+                    assertThat(e.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+                    assertThat(e.getReason()).contains("bãi xe").contains("INACTIVE");
+                });
+    }
+
+    @Test
+    void unusedStationCanBeDeleted() {
+        StationResponse extra = service.create(new CreateStationRequest(
+                "TST-DEL", "Ga tạo nhầm", new BigDecimal("10.8000000"), new BigDecimal("106.7000000"),
+                null, null, null, false, StationStatus.ACTIVE));
+
+        service.delete(extra.id());
+
+        assertThatThrownBy(() -> service.getById(extra.id()))
+                .isInstanceOfSatisfying(ResponseStatusException.class,
+                        e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND));
+    }
+
+    @Test
+    void cannotRemoveTransferStationFromLineUntilTransferIsDeleted() {
+        MetroLine other = lines.save(new MetroLine("TST-L3", "Tuyến thử 3", "#00FF00", null, MetroLineStatus.ACTIVE));
+        Long st005 = ids.get("ST005");
+        service.addStationToLine(other.getId(), st005, null, null, null, null);
+        LineTransfer transfer = service.createLineTransfer(st005, lineId, other.getId(), 4, null);
+
+        assertThatThrownBy(() -> service.removeStationFromLine(lineId, st005))
+                .isInstanceOfSatisfying(ResponseStatusException.class, e -> {
+                    assertThat(e.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+                    assertThat(e.getReason()).contains("điểm chuyển tuyến");
+                });
+        assertThat(codes()).contains("ST005");
+
+        service.deleteLineTransfer(transfer.getId());
+        service.removeStationFromLine(lineId, st005);
+        assertThat(codes()).doesNotContain("ST005");
+    }
+
+    @Test
     void nearestUsesKilometresAndSortsByDistance() {
         List<StationResponse> near = service.nearest(new BigDecimal("10.7709609"), new BigDecimal("106.6977577"), 1.0);
 

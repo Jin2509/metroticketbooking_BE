@@ -24,6 +24,7 @@ import com.metroticket_api.metro.operation.OperationConfigDtos.UpdateOperationCo
 import com.metroticket_api.metro.station.LineStation;
 import com.metroticket_api.metro.station.LineStationRepository;
 import com.metroticket_api.metro.train.TrainRepository;
+import com.metroticket_api.rbac.PermissionCodes;
 import com.metroticket_api.security.CurrentUser;
 import com.metroticket_api.workflow.WorkflowEngineService;
 import com.metroticket_api.workflow.WorkflowEntityType;
@@ -71,10 +72,22 @@ public class OperationConfigService {
         if (!lines.existsById(lineId)) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy tuyến");
         }
+        boolean internal = canSeeInternal();
         return configs.findByLineIdOrderByEffectiveFromDesc(lineId).stream()
+                .filter(config -> internal || config.getStatus() == OperationConfigStatus.ACTIVE)
                 .sorted(Comparator.comparing(OperationConfig::getVersion).reversed())
                 .map(OperationConfigResponse::of)
                 .toList();
+    }
+
+    /**
+     * Bản nháp, chờ duyệt, bị từ chối (kèm lý do, người soạn) là dữ liệu nội bộ:
+     * chỉ người soạn/duyệt cấu hình hoặc quản lý đoàn tàu được xem. Người khác chỉ thấy bản ACTIVE.
+     */
+    private static boolean canSeeInternal() {
+        return CurrentUser.hasAuthority(PermissionCodes.OPERATION_MANAGE)
+                || CurrentUser.hasAuthority(PermissionCodes.OPERATION_APPROVE)
+                || CurrentUser.hasAuthority(PermissionCodes.TRAIN_MANAGE);
     }
 
     @Transactional(readOnly = true)
@@ -94,6 +107,12 @@ public class OperationConfigService {
 
     @Transactional(readOnly = true)
     public List<OperationConfigResponse> listAll(OperationConfigStatus status) {
+        if (!canSeeInternal()) {
+            if (status != null && status != OperationConfigStatus.ACTIVE) {
+                return List.of();
+            }
+            status = OperationConfigStatus.ACTIVE;
+        }
         List<OperationConfig> result = status == null ? configs.findAll() : configs.findByStatusOrderByLineIdAscVersionDesc(status);
         return result.stream().map(OperationConfigResponse::of).toList();
     }
@@ -106,7 +125,12 @@ public class OperationConfigService {
 
     @Transactional(readOnly = true)
     public OperationConfigResponse get(Long id) {
-        return OperationConfigResponse.of(getById(id));
+        OperationConfig config = getById(id);
+        if (!canSeeInternal() && config.getStatus() != OperationConfigStatus.ACTIVE) {
+            // 404 thay vì 403 để không lộ sự tồn tại của bản nội bộ
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy cấu hình vận hành");
+        }
+        return OperationConfigResponse.of(config);
     }
 
     @Transactional

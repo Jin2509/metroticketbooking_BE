@@ -58,7 +58,10 @@ public class PaymentOrderService {
      * màn sau khi thanh toán xong (kể cả khi mở lại app giữa chừng).
      */
     public record PaymentInstruction(String orderCode, int amountVnd, PaymentOrderStatus status, Instant expiresAt,
-            String bank, String accountNumber, String accountHolder, String transferContent, String qrImageUrl,
+            /* Chuỗi VietQR để app tự vẽ; null khi đơn không còn chờ hoặc không biết mã BIN của ngân hàng */
+            String qrContent,
+            /* Ảnh chỉ có mã QR (không kèm ngân hàng, số tài khoản, tên người nhận) */
+            String qrImageUrl,
             Instant paidAt, PaymentPurpose purpose, String referenceId) {
     }
 
@@ -111,15 +114,21 @@ public class PaymentOrderService {
     }
 
     public PaymentInstruction instructionOf(PaymentOrder order) {
-        String url = sepay.qrImageUrl()
-                + "?acc=" + encode(sepay.accountNumber())
-                + "&bank=" + encode(sepay.bank())
-                + "&amount=" + order.getAmountVnd()
-                + "&des=" + encode(order.getOrderCode());
+        String url = null;
+        String content = null;
+        if (order.getStatus() == PaymentOrderStatus.PENDING) {
+            url = sepay.qrImageUrl()
+                    + "?acc=" + encode(sepay.accountNumber())
+                    + "&bank=" + encode(sepay.bank())
+                    + "&amount=" + order.getAmountVnd()
+                    + "&des=" + encode(order.getOrderCode())
+                    + "&template=qronly";
+            content = VietQr.binOf(sepay.bank())
+                    .map(bin -> VietQr.build(bin, sepay.accountNumber(), order.getAmountVnd(), order.getOrderCode()))
+                    .orElse(null);
+        }
         return new PaymentInstruction(order.getOrderCode(), order.getAmountVnd(), order.getStatus(),
-                order.getExpiresAt(), sepay.bank(), sepay.accountNumber(), sepay.accountHolder(), order.getOrderCode(),
-                order.getStatus() == PaymentOrderStatus.PENDING ? url : null, order.getPaidAt(), order.getPurpose(),
-                order.getReferenceId());
+                order.getExpiresAt(), content, url, order.getPaidAt(), order.getPurpose(), order.getReferenceId());
     }
 
     @Transactional(readOnly = true)

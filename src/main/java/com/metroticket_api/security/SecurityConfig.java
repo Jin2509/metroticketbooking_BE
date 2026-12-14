@@ -24,6 +24,8 @@ import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
+import com.metroticket_api.rbac.PermissionCodes;
+
 /**
  * Phân quyền RBAC 2 lớp:
  *  1. Theo URL (ở đây): chỉ phân biệt công khai / cần đăng nhập.
@@ -53,7 +55,8 @@ public class SecurityConfig {
                 // Trang lỗi nội bộ của Tomcat: nếu chặn, mọi lỗi đi qua /error sẽ biến thành 401/403
                 .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                 .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
-                .requestMatchers("/actuator/metrics", "/actuator/metrics/**").authenticated()
+                // Số liệu nội bộ (JVM, connection pool, URI endpoint): chỉ người quản trị hệ thống
+                .requestMatchers("/actuator/metrics", "/actuator/metrics/**").hasAuthority(PermissionCodes.SYSTEM_PARAM_MANAGE)
                 .requestMatchers("/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs/**", "/webjars/**").permitAll()
                 .requestMatchers("/ws/lines/**").permitAll()
                 // Bản đồ, tìm đường, giờ tàu, giá vé, loại vé, bãi xe: tra cứu công khai (chỉ GET)

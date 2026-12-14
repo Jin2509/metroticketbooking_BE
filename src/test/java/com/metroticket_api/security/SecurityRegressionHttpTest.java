@@ -24,7 +24,7 @@ import com.metroticket_api.user.User;
 import com.metroticket_api.user.UserRepository;
 import com.metroticket_api.user.UserStatus;
 
-/** Hồi quy cho các lỗ hổng đã sửa ở đợt rà soát bảo mật (xem report.md). */
+/** Hồi quy cho các lỗ hổng đã sửa ở đợt rà soát bảo mật. */
 @SpringBootTest(properties = {
         "app.payment.sepay.enabled=true",
         "app.payment.sepay.bank=MBBank",

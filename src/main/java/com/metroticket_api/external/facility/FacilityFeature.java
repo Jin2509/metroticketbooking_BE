@@ -9,6 +9,7 @@ import java.util.Map;
  * Normalized place properties returned by Geoapify.
  */
 public record FacilityFeature(
+        String placeId,
         String name,
         BigDecimal latitude,
         BigDecimal longitude,
@@ -25,13 +26,30 @@ public record FacilityFeature(
                 }
             }
         }
+        BigDecimal latitude = asBigDecimal(properties.get("lat"));
+        BigDecimal longitude = asBigDecimal(properties.get("lon"));
+        String placeId = asString(properties.get("place_id"));
+        if ((placeId == null || placeId.isBlank()) && latitude != null && longitude != null) {
+            // Dự phòng ổn định theo toạ độ khi Geoapify không trả place_id.
+            placeId = "@" + latitude.stripTrailingZeros().toPlainString() + ","
+                    + longitude.stripTrailingZeros().toPlainString();
+        }
 
         return new FacilityFeature(
+                placeId,
                 asString(properties.get("name")),
-                asBigDecimal(properties.get("lat")),
-                asBigDecimal(properties.get("lon")),
+                latitude,
+                longitude,
                 List.copyOf(categories),
-                firstNonBlank(properties.get("formatted"), properties.get("address_line1")));
+                firstNonBlank(properties.get("formatted"), properties.get("address_line2")));
+    }
+
+    /** Category chi tiết nhất (nhiều dấu chấm nhất), dùng chọn icon. */
+    public String mostSpecificCategory() {
+        return categories.stream()
+                .max((a, b) -> Long.compare(a.chars().filter(c -> c == '.').count(),
+                        b.chars().filter(c -> c == '.').count()))
+                .orElse(null);
     }
 
     private static String firstNonBlank(Object first, Object second) {

@@ -2,24 +2,33 @@ package com.metroticket_api.external.facility;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
-import java.util.Arrays;
+import java.util.Comparator;
 import java.util.EnumMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Service;
 
+import com.metroticket_api.external.GeoDistance;
 import com.metroticket_api.metro.station.Station;
 import com.metroticket_api.metro.station.StationService;
 
 /**
- * Service phân loại và giới hạn tiện ích quanh ga theo category.
+ * Tiện ích quanh ga: một lần gọi Geoapify cho mỗi yêu cầu, sắp xếp theo khoảng cách thật tới ga.
+ *
+ * <p>Mỗi tiện ích giữ {@code place_id} của Geoapify làm id, nên cùng một địa điểm có cùng id dù xem ở
+ * "Tất cả" hay ở một danh mục; frontend dùng id/key đó để highlight đúng marker.
  */
 @Service
 public class FacilityService {
 
-    private static final int MAX_RESULTS = 10;
-    private static final int MAX_ALL_CATEGORY_RESULTS = 2;
+    static final int MAX_RESULTS = 10;
+    /** Lấy dư để còn đủ địa điểm cho từng danh mục khi chia đều ở chế độ "Tất cả". */
+    static final int ALL_CATEGORY_FETCH_LIMIT = 60;
+    static final int CATEGORY_FETCH_LIMIT = 30;
+    private static final String SOURCE = "GEOAPIFY";
 
     private final FacilityProvider facilityProvider;
     private final StationService stationService;
@@ -30,130 +39,66 @@ public class FacilityService {
     }
 
     @Cacheable(value = "facility-nearby",
-            key = "'v3:station:' + #stationId + ':category:' + (#category != null ? #category.name() : 'ALL') + ':radius:' + #radiusMeters")
+            key = "'v4:station:' + #stationId + ':category:' + (#category != null ? #category.name() : 'ALL') + ':radius:' + #radiusMeters")
     public List<FacilityDto> getNearbyFacilities(Long stationId, FacilityCategory category, int radiusMeters) {
         Station station = stationService.getById(stationId);
-        EnumMap<FacilityCategory, List<FacilityDto>> byCategory = new EnumMap<>(FacilityCategory.class);
-        if (category == null) {
-            for (FacilityCategory requestedCategory : FacilityCategory.values()) {
-                addFacilities(byCategory, requestedCategory, station.getLatitude(), station.getLongitude(),
-                        radiusMeters, MAX_ALL_CATEGORY_RESULTS);
-            }
-        } else {
-            addFacilities(byCategory, category, station.getLatitude(), station.getLongitude(),
-                    radiusMeters, MAX_RESULTS);
-        }
+        BigDecimal latitude = station.getLatitude();
+        BigDecimal longitude = station.getLongitude();
+        List<FacilityFeature> features = facilityProvider.getNearbyFacilities(latitude, longitude, radiusMeters,
+                category, category == null ? ALL_CATEGORY_FETCH_LIMIT : CATEGORY_FETCH_LIMIT);
 
-        List<FacilityDto> selected = category == null
-                ? selectRoundRobin(byCategory)
-                : byCategory.getOrDefault(category, List.of()).stream().limit(MAX_RESULTS).toList();
-        return reindex(selected);
-    }
-
-    private void addFacilities(EnumMap<FacilityCategory, List<FacilityDto>> byCategory,
-            FacilityCategory requestedCategory, BigDecimal latitude, BigDecimal longitude,
-            int radiusMeters, int limit) {
-        List<FacilityFeature> features = facilityProvider.getNearbyFacilities(
-                latitude, longitude, radiusMeters, requestedCategory, limit);
+        List<FacilityDto> nearby = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
         for (FacilityFeature feature : features) {
-            FacilityCategory mapped = mapCategory(feature.categories());
-            if (mapped != requestedCategory) {
+            if (feature.placeId() == null || !seen.add(feature.placeId())) {
                 continue;
             }
-            List<FacilityDto> categoryResults = byCategory.computeIfAbsent(mapped, ignored -> new ArrayList<>());
-            categoryResults.add(new FacilityDto(
-                    (long) categoryResults.size() + 1,
+            FacilityCategory mapped = category != null && category.matches(feature.categories())
+                    ? category
+                    : FacilityCategory.classify(feature.categories());
+            if (category != null && mapped != category) {
+                continue;
+            }
+            double distance = GeoDistance.meters(latitude, longitude, feature.latitude(), feature.longitude());
+            if (distance > radiusMeters) {
+                continue;
+            }
+            nearby.add(new FacilityDto(
+                    feature.placeId(),
+                    FacilityDto.keyOf(feature.placeId()),
                     feature.name(),
                     mapped,
+                    feature.mostSpecificCategory(),
                     feature.latitude(),
                     feature.longitude(),
-                    calculateDistance(latitude, longitude, feature.latitude(), feature.longitude()),
+                    GeoDistance.rounded(distance),
                     feature.address(),
-                    "GEOAPIFY"));
+                    SOURCE));
         }
+        nearby.sort(Comparator.comparing(FacilityDto::distanceMeters));
+        return category == null ? selectRoundRobin(nearby) : nearby.stream().limit(MAX_RESULTS).toList();
     }
 
-    private List<FacilityDto> reindex(List<FacilityDto> selected) {
-        List<FacilityDto> result = new ArrayList<>(selected.size());
-        for (FacilityDto facility : selected) {
-            result.add(new FacilityDto(
-                    (long) result.size() + 1,
-                    facility.name(),
-                    facility.category(),
-                    facility.latitude(),
-                    facility.longitude(),
-                    facility.distanceMeters(),
-                    facility.address(),
-                    facility.source()));
+    /** Chia đều giữa các danh mục (mỗi vòng lấy điểm gần nhất còn lại của từng danh mục), rồi xếp theo khoảng cách. */
+    private static List<FacilityDto> selectRoundRobin(List<FacilityDto> sortedByDistance) {
+        EnumMap<FacilityCategory, List<FacilityDto>> byCategory = new EnumMap<>(FacilityCategory.class);
+        for (FacilityDto facility : sortedByDistance) {
+            byCategory.computeIfAbsent(facility.category(), ignored -> new ArrayList<>()).add(facility);
         }
-        return result;
-    }
-
-    private List<FacilityDto> selectRoundRobin(EnumMap<FacilityCategory, List<FacilityDto>> byCategory) {
         List<FacilityDto> result = new ArrayList<>(MAX_RESULTS);
-        int round = 0;
-        while (result.size() < MAX_RESULTS) {
-            boolean addedInRound = false;
-            for (FacilityCategory category : FacilityCategory.values()) {
-                List<FacilityDto> categoryResults = byCategory.getOrDefault(category, List.of());
-                if (round < categoryResults.size()) {
+        for (int round = 0; result.size() < MAX_RESULTS; round++) {
+            boolean added = false;
+            for (List<FacilityDto> categoryResults : byCategory.values()) {
+                if (round < categoryResults.size() && result.size() < MAX_RESULTS) {
                     result.add(categoryResults.get(round));
-                    addedInRound = true;
-                    if (result.size() == MAX_RESULTS) {
-                        break;
-                    }
+                    added = true;
                 }
             }
-            if (!addedInRound) {
+            if (!added) {
                 break;
             }
-            round++;
         }
-        return result;
-    }
-
-    private FacilityCategory mapCategory(List<String> categories) {
-        if (hasCategory(categories, "catering")) {
-            return FacilityCategory.FOOD;
-        }
-        if (hasCategory(categories, "healthcare")) {
-            return FacilityCategory.HEALTH;
-        }
-        if (hasCategory(categories, "education")) {
-            return FacilityCategory.EDUCATION;
-        }
-        if (hasCategory(categories, "office.financial")) {
-            return FacilityCategory.BANK;
-        }
-        if (hasCategory(categories, "public_transport", "parking", "rental", "service.vehicle")) {
-            return FacilityCategory.TRANSPORT;
-        }
-        if (hasCategory(categories, "commercial")) {
-            return FacilityCategory.SHOP;
-        }
-        if (hasCategory(categories, "leisure")) {
-            return FacilityCategory.PARK;
-        }
-        if (hasCategory(categories, "entertainment", "tourism", "accommodation")) {
-            return FacilityCategory.ENTERTAINMENT;
-        }
-        return FacilityCategory.OTHER;
-    }
-
-    private boolean hasCategory(List<String> categories, String... prefixes) {
-        return categories != null && categories.stream()
-                .anyMatch(categoryValue -> Arrays.stream(prefixes)
-                        .anyMatch(prefix -> categoryValue.equals(prefix) || categoryValue.startsWith(prefix + ".")));
-    }
-
-    private double calculateDistance(BigDecimal lat1, BigDecimal lon1, BigDecimal lat2, BigDecimal lon2) {
-        double earthRadius = 6371000.0;
-        double dLat = Math.toRadians(lat2.doubleValue() - lat1.doubleValue());
-        double dLon = Math.toRadians(lon2.doubleValue() - lon1.doubleValue());
-        double a = Math.sin(dLat / 2) * Math.sin(dLat / 2)
-                + Math.cos(Math.toRadians(lat1.doubleValue())) * Math.cos(Math.toRadians(lat2.doubleValue()))
-                * Math.sin(dLon / 2) * Math.sin(dLon / 2);
-        double c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-        return earthRadius * c;
+        result.sort(Comparator.comparing(FacilityDto::distanceMeters));
+        return List.copyOf(result);
     }
 }

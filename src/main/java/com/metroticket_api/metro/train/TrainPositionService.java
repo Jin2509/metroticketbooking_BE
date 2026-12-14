@@ -6,7 +6,9 @@ import java.time.LocalTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.Iterator;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 
 import org.springframework.http.HttpStatus;
@@ -24,16 +26,21 @@ import com.metroticket_api.metro.station.LineStation;
 import com.metroticket_api.metro.station.LineStationRepository;
 
 /**
- * Mô phỏng vị trí tàu theo cấu hình vận hành ACTIVE của tuyến.
+ * Mô phỏng vị trí tàu theo cấu hình vận hành ACTIVE của tuyến (không lưu trạng thái, tính từ đồng hồ).
  *
- * <p>Một vòng (cycle) = chiều đi + quay đầu ở ga cuối + chiều về + quay đầu ở ga đầu. Tàu thứ i lệch pha
- * i × headway so với tàu đầu. Thời gian chạy từng đoạn được co giãn theo tỉ lệ travel_time để tổng chiều đi
- * đúng bằng running_time_minutes.</p>
+ * <p>Một vòng (cycle) = chiều đi + quay đầu ở ga cuối + chiều về + quay đầu ở ga đầu.</p>
  *
  * <ul>
- *   <li>Tuyến không ACTIVE hoặc ngoài giờ vận hành → không có tàu.</li>
- *   <li>Số tàu sẵn sàng ít hơn cấu hình (tàu hỏng/bảo trì đột xuất) → chạy với số tàu còn lại, giữ đúng
- *       slot pha của các tàu còn lại (xuất hiện khoảng trống trong lịch chạy, đúng như thực tế).</li>
+ *   <li>Xuất bến lần lượt: tàu ở slot i rời ga đầu lần đầu lúc start_time + i × headway, trước đó còn ở depot
+ *       (không hiện trên bản đồ).</li>
+ *   <li>Nếu số slot × headway dài hơn một vòng, tàu chờ thêm ở ga đầu để giữ đúng giãn cách.</li>
+ *   <li>Đóng ca: sau end_time không xuất bến chuyến mới, chuyến đang chạy vẫn đi hết tới ga cuối rồi mới
+ *       về depot.</li>
+ *   <li>Slot là N tàu đầu tiên theo mã. Tàu trong slot bị hỏng/bảo trì thì tàu dự bị thế chỗ; hết dự bị thì
+ *       slot để trống, các tàu khác giữ nguyên giờ.</li>
+ *   <li>Giữa hai ga tàu tăng tốc rồi hãm dần (smoothstep), thời gian đoạn co giãn theo tỉ lệ travel_time để
+ *       tổng chiều đi đúng bằng running_time_minutes.</li>
+ *   <li>Tuyến không ACTIVE → không có tàu.</li>
  * </ul>
  */
 @Service
@@ -66,9 +73,22 @@ public class TrainPositionService {
             return List.of();
         }
         Simulation sim = simulation.get();
-        List<TrainPositionResponse> positions = new ArrayList<>(sim.trains().size());
-        for (int i = 0; i < sim.trains().size(); i++) {
-            positions.add(simulatePosition(sim.trains().get(i), line, sim.route(), sim.cycle(), sim.phaseOf(i)));
+        List<TrainPositionResponse> positions = new ArrayList<>(sim.slots().size());
+        for (int i = 0; i < sim.slots().size(); i++) {
+            Train train = sim.slots().get(i);
+            if (train == null) {
+                continue;
+            }
+            long sinceFirstDeparture = sim.elapsedSeconds() - i * sim.headwaySeconds();
+            if (sinceFirstDeparture < 0) {
+                continue; // chưa xuất bến
+            }
+            long offset = sinceFirstDeparture % sim.cycleSeconds();
+            long legStart = sim.elapsedSeconds() - offset + (offset < sim.inboundOffset() ? 0 : sim.inboundOffset());
+            if (legStart >= sim.serviceSeconds()) {
+                continue; // đã xong chuyến cuối, về depot
+            }
+            positions.add(simulatePosition(train, line, sim.route(), sim.cycle(), offset));
         }
         return positions;
     }
@@ -97,17 +117,17 @@ public class TrainPositionService {
         Simulation sim = simulation.get();
 
         // Các thời điểm (offset trong vòng) tàu rời ga target, kèm thời điểm tàu đã vào ga trước đó
-        List<long[]> events = new ArrayList<>();      // {departureOffset, arrivalOffset, outbound(1/0)}
+        List<Departure> events = new ArrayList<>();
         long offset = 0;
         List<MotionStep> cycle = sim.cycle();
         for (int s = 0; s < cycle.size(); s++) {
             MotionStep step = cycle.get(s);
             if (step.movement() && sameStation(step.from(), target)) {
                 MotionStep previous = cycle.get(Math.floorMod(s - 1, cycle.size()));
-                long arrival = !previous.movement() && sameStation(previous.from(), target)
-                        ? offset - previous.durationSeconds()
-                        : offset;
-                events.add(new long[] { offset, arrival, step.outbound() ? 1 : 0 });
+                long dwell = !previous.movement() && sameStation(previous.from(), target)
+                        ? previous.durationSeconds()
+                        : 0;
+                events.add(new Departure(offset, dwell, step.outbound()));
             }
             offset += step.durationSeconds();
         }
@@ -116,23 +136,32 @@ public class TrainPositionService {
         List<StationArrival> inbound = new ArrayList<>();
         LineStation first = sim.route().get(0);
         LineStation last = sim.route().get(sim.route().size() - 1);
-        for (int i = 0; i < sim.trains().size(); i++) {
-            long phase = sim.phaseOf(i);
-            for (long[] event : events) {
-                long departureIn = Math.floorMod(event[0] - phase, sim.cycleSeconds());
-                long dwell = event[0] - event[1];
-                for (long k = departureIn; k <= sim.remainingOperatingSeconds(); k += sim.cycleSeconds()) {
-                    boolean isOutbound = event[2] == 1;
-                    LineStation headsign = isOutbound ? last : first;
-                    StationArrival arrival = new StationArrival(
-                            sim.trains().get(i).getCode(),
-                            isOutbound ? "OUTBOUND" : "INBOUND",
+        for (int i = 0; i < sim.slots().size(); i++) {
+            Train train = sim.slots().get(i);
+            if (train == null) {
+                continue;
+            }
+            for (Departure event : events) {
+                long legOffset = event.outbound() ? 0 : sim.inboundOffset();
+                List<StationArrival> bucket = event.outbound() ? outbound : inbound;
+                LineStation headsign = event.outbound() ? last : first;
+                int found = 0;
+                // Duyệt từng vòng cho tới khi chuyến đó xuất bến sau giờ đóng ca
+                for (long loop = i * sim.headwaySeconds(); loop + legOffset < sim.serviceSeconds() && found < limit;
+                        loop += sim.cycleSeconds()) {
+                    long departureIn = loop + event.offset() - sim.elapsedSeconds();
+                    if (departureIn < 0) {
+                        continue;
+                    }
+                    found++;
+                    bucket.add(new StationArrival(
+                            train.getCode(),
+                            event.outbound() ? "OUTBOUND" : "INBOUND",
                             headsign.getStation().getCode(),
                             headsign.getStation().getNameStation(),
-                            Math.max(0, k - dwell),
-                            k,
-                            now.plusSeconds(k).toString());
-                    (isOutbound ? outbound : inbound).add(arrival);
+                            Math.max(0, departureIn - event.dwell()),
+                            departureIn,
+                            now.plusSeconds(departureIn).toString()));
                 }
             }
         }
@@ -140,11 +169,12 @@ public class TrainPositionService {
         List<StationArrival> result = new ArrayList<>();
         outbound.stream().sorted(byDeparture).limit(limit).forEach(result::add);
         inbound.stream().sorted(byDeparture).limit(limit).forEach(result::add);
+        boolean inService = sim.elapsedSeconds() < sim.serviceSeconds() || !result.isEmpty();
         return new StationArrivalsResponse(line.getCode(), target.getStation().getCode(),
-                target.getStation().getNameStation(), now.toString(), true, result);
+                target.getStation().getNameStation(), now.toString(), inService, result);
     }
 
-    /** Rỗng khi tuyến không chạy (không ACTIVE, ngoài giờ, không còn tàu sẵn sàng). */
+    /** Rỗng khi tuyến không chạy (không ACTIVE, không còn tàu sẵn sàng). Ngoài giờ được lọc theo từng chuyến. */
     private Optional<Simulation> prepare(MetroLine line, Instant now) {
         if (line.getStatus() != MetroLineStatus.ACTIVE) {
             return Optional.empty();
@@ -157,15 +187,16 @@ public class TrainPositionService {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT,
                         "Tuyến chưa có cấu hình vận hành ACTIVE đang hiệu lực"));
 
-        LocalTime localNow = LocalTime.ofInstant(now, VIETNAM);
-        long operatingElapsedSeconds = getOperatingElapsedSeconds(config, localNow);
-        if (operatingElapsedSeconds < 0) {
-            return Optional.empty();
-        }
         if (config.getNumberOfTrains() == null || config.getNumberOfTrains() <= 0
                 || config.getHeadwayMinutes() == null || config.getHeadwayMinutes() <= 0
                 || config.getRunningTimeMinutes() == null || config.getRunningTimeMinutes() <= 0) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Cấu hình vận hành không hợp lệ để mô phỏng");
+        }
+        LocalTime start = config.getStartTime();
+        LocalTime end = config.getEndTime();
+        if (start.equals(end)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "start_time và end_time của cấu hình không tạo thành khung giờ vận hành hợp lệ");
         }
 
         List<LineStation> route = lineStations.findByLineIdOrderByStationOrderAsc(lineId);
@@ -175,38 +206,50 @@ public class TrainPositionService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Không thể mô phỏng lịch chạy của tuyến");
         }
 
-        List<Train> availableTrains = trains.findByLineId(lineId).stream()
-                .filter(train -> train.getStatus() != null && train.getStatus().isAvailableForService())
-                .sorted(Comparator.comparing(Train::getCode))
-                .limit(config.getNumberOfTrains())
-                .toList();
-        if (availableTrains.isEmpty()) {
+        List<Train> slots = rosterSlots(trains.findByLineId(lineId), config.getNumberOfTrains());
+        if (slots.stream().allMatch(Objects::isNull)) {
             return Optional.empty();
         }
 
-        long remaining = Math.floorMod(config.getEndTime().toSecondOfDay() - localNow.toSecondOfDay(), DAY_SECONDS);
-        return Optional.of(new Simulation(route, cycle, cycleSeconds, availableTrains, operatingElapsedSeconds,
-                config.getHeadwayMinutes() * 60L, remaining));
+        long headwaySeconds = config.getHeadwayMinutes() * 60L;
+        long layover = slots.size() * headwaySeconds - cycleSeconds;
+        if (layover > 0) {
+            cycle.add(new MotionStep(route.get(0), route.get(0), false, true, layover));
+            cycleSeconds += layover;
+        }
+
+        long inboundOffset = 0;
+        for (MotionStep step : cycle) {
+            if (step.movement() && !step.outbound()) {
+                break;
+            }
+            inboundOffset += step.durationSeconds();
+        }
+
+        // Ngày vận hành bắt đầu từ lần start_time gần nhất đã qua (đúng cả khi ca chạy qua nửa đêm)
+        long elapsed = Math.floorMod(
+                (long) LocalTime.ofInstant(now, VIETNAM).toSecondOfDay() - start.toSecondOfDay(), DAY_SECONDS);
+        long serviceSeconds = Math.floorMod((long) end.toSecondOfDay() - start.toSecondOfDay(), DAY_SECONDS);
+        return Optional.of(new Simulation(route, cycle, cycleSeconds, inboundOffset, slots, elapsed,
+                headwaySeconds, serviceSeconds));
     }
 
-    private long getOperatingElapsedSeconds(OperationConfig config, LocalTime now) {
-        LocalTime start = config.getStartTime();
-        LocalTime end = config.getEndTime();
-        if (start.equals(end)) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "start_time và end_time của cấu hình không tạo thành khung giờ vận hành hợp lệ");
+    /** Phần tử null = slot không có tàu nào chạy. */
+    private static List<Train> rosterSlots(List<Train> fleet, int size) {
+        List<Train> sorted = fleet.stream().sorted(Comparator.comparing(Train::getCode)).toList();
+        int rostered = Math.min(size, sorted.size());
+        Iterator<Train> spares = sorted.subList(rostered, sorted.size()).stream()
+                .filter(TrainPositionService::isAvailable)
+                .iterator();
+        List<Train> slots = new ArrayList<>(rostered);
+        for (Train train : sorted.subList(0, rostered)) {
+            slots.add(isAvailable(train) ? train : spares.hasNext() ? spares.next() : null);
         }
+        return slots;
+    }
 
-        boolean overnight = end.isBefore(start);
-        boolean operating = overnight
-                ? !now.isBefore(start) || now.isBefore(end)
-                : !now.isBefore(start) && now.isBefore(end);
-        if (!operating) {
-            return -1;
-        }
-
-        long elapsed = now.toSecondOfDay() - start.toSecondOfDay();
-        return elapsed < 0 ? elapsed + DAY_SECONDS : elapsed;
+    private static boolean isAvailable(Train train) {
+        return train.getStatus() != null && train.getStatus().isAvailableForService();
     }
 
     private List<MotionStep> buildCycle(List<LineStation> route, OperationConfig config) {
@@ -299,11 +342,17 @@ public class TrainPositionService {
                 ? route.get(route.size() - 1)
                 : route.get(0);
 
+        String status = step.movement()
+                ? "RUNNING"
+                : sameStation(step.from(), route.get(0)) || sameStation(step.from(), route.get(route.size() - 1))
+                        ? "TURNAROUND"
+                        : "DWELLING";
         double latitude;
         double longitude;
         long etaSeconds;
         if (step.movement()) {
-            double fraction = (double) remaining / step.durationSeconds();
+            double progress = (double) remaining / step.durationSeconds();
+            double fraction = progress * progress * (3 - 2 * progress);
             latitude = interpolate(step.from().getStation().getLatitude().doubleValue(),
                     step.to().getStation().getLatitude().doubleValue(), fraction);
             longitude = interpolate(step.from().getStation().getLongitude().doubleValue(),
@@ -322,7 +371,7 @@ public class TrainPositionService {
                 longitude,
                 nextMove.to().getStation().getCode(),
                 etaSeconds,
-                "RUNNING",
+                status,
                 headsign.getStation().getCode());
     }
 
@@ -348,11 +397,11 @@ public class TrainPositionService {
             long durationSeconds) {
     }
 
-    private record Simulation(List<LineStation> route, List<MotionStep> cycle, long cycleSeconds, List<Train> trains,
-            long operatingElapsedSeconds, long headwaySeconds, long remainingOperatingSeconds) {
-        long phaseOf(int trainIndex) {
-            return Math.floorMod(operatingElapsedSeconds + (trainIndex * headwaySeconds), cycleSeconds);
-        }
+    private record Departure(long offset, long dwell, boolean outbound) {
+    }
+
+    private record Simulation(List<LineStation> route, List<MotionStep> cycle, long cycleSeconds, long inboundOffset,
+            List<Train> slots, long elapsedSeconds, long headwaySeconds, long serviceSeconds) {
     }
 
     public record TrainPositionResponse(

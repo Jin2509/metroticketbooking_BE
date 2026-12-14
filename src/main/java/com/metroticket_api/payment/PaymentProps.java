@@ -24,7 +24,6 @@ public record PaymentProps(
             /** Tên ngân hàng theo qr.sepay.vn/banks.json, ví dụ MBBank, Vietcombank. */
             @DefaultValue("") String bank,
             @DefaultValue("") String accountNumber,
-            @DefaultValue("") String accountHolder,
             @DefaultValue("") String webhookApiKey,
             @DefaultValue("") String webhookHmacSecret,
             /** Phải khớp "Cấu trúc mã thanh toán" khai báo trên SePay để SePay tách field code. */

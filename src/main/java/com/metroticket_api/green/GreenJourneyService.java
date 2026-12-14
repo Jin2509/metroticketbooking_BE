@@ -160,7 +160,8 @@ public class GreenJourneyService {
         return new RulesResponse(s.isEnabled(), s.getBaselineGramsPerKm(), s.getMetroGramsPerKm(), s.getPointsPerKm(),
                 s.getMinTripMinutes(), s.getMaxTripMinutes(), s.getMaxCountedTripsPerDay(),
                 params.intValue(SystemParamKey.CPOINT_PER_CHECKIN),
-                params.intValue(SystemParamKey.CPOINT_MAX_DISCOUNT_VND));
+                params.intValue(SystemParamKey.CPOINT_MAX_DISCOUNT_VND),
+                params.intValue(SystemParamKey.CPOINT_MIN_DISCOUNT_VND));
     }
 
     @Transactional(readOnly = true)
