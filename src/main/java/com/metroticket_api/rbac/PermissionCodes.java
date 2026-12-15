@@ -34,6 +34,10 @@ public final class PermissionCodes {
     public static final String GREEN_JOURNEY_MANAGE = "GREEN_JOURNEY_MANAGE";
     public static final String SYSTEM_PARAM_MANAGE = "SYSTEM_PARAM_MANAGE";
     public static final String SYSTEM_PARAM_APPROVE = "SYSTEM_PARAM_APPROVE";
+    public static final String WORK_REQUEST_VIEW = "WORK_REQUEST_VIEW";
+    public static final String WORK_REQUEST_CREATE = "WORK_REQUEST_CREATE";
+    public static final String WORK_REQUEST_HANDLE = "WORK_REQUEST_HANDLE";
+    public static final String WORK_REQUEST_RESPOND = "WORK_REQUEST_RESPOND";
     public static final String FARE_APPROVE = "FARE_APPROVE";
     public static final String INCIDENT_REPORT = "INCIDENT_REPORT";
     public static final String INCIDENT_MANAGE = "INCIDENT_MANAGE";
