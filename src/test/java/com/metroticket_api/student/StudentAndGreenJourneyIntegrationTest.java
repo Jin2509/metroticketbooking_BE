@@ -297,6 +297,42 @@ class StudentAndGreenJourneyIntegrationTest {
     }
 
     @Test
+    void retryAiOnOldSubmissionIsNotEscalatedBeforeAiCanReadIt() {
+        StudentVerification v = submitAndProcess(card("LE THI BINH", "SV2022001", LocalDate.of(2027, 6, 30), "0.95"));
+        assertThat(v.getStatus()).isEqualTo(StudentVerificationStatus.NEEDS_REVIEW);
+
+        // người duyệt cho AI đọc lại sau khi hồ sơ đã nộp được 1 giờ
+        clock.now.set(NOW.plusSeconds(3600));
+        loginAs(user("Quản lý"), "STUDENT_VERIFY");
+        service.retryAi(v.getId());
+
+        assertThat(processor.escalateOverdue()).as("vừa xếp hàng lại, chưa quá hạn").isZero();
+        ai.next.set(card("NGUYEN VAN AN", "SV2022001", LocalDate.of(2027, 2, 28), "0.95"));
+        List<UUID> claimed = processor.claim(5);
+        assertThat(claimed).contains(v.getId());
+        claimed.forEach(worker::process);
+        assertThat(verifications.findById(v.getId()).orElseThrow().getStatus())
+                .isEqualTo(StudentVerificationStatus.APPROVED);
+    }
+
+    @Test
+    void queuedSubmissionIsEscalatedAfterDeadlineIncludingAfterRetryAi() {
+        var submitted = service.submit("Nguyễn Văn An", "SV2022001", "BK", true, IMAGE);
+        clock.now.set(NOW.plusSeconds(170));
+        assertThat(processor.escalateOverdue()).isZero();
+        clock.now.set(NOW.plusSeconds(190));
+        assertThat(processor.escalateOverdue()).isEqualTo(1);
+
+        loginAs(user("Quản lý"), "STUDENT_VERIFY");
+        service.retryAi(submitted.id());
+        assertThat(processor.escalateOverdue()).isZero();
+        clock.now.set(NOW.plusSeconds(190 + 190));
+        assertThat(processor.escalateOverdue()).as("AI vẫn không chạy thì lại chuyển duyệt tay").isEqualTo(1);
+        assertThat(verifications.findById(submitted.id()).orElseThrow().getStatus())
+                .isEqualTo(StudentVerificationStatus.NEEDS_REVIEW);
+    }
+
+    @Test
     void submissionRules() {
         assertThatThrownBy(() -> service.submit("A", "B", "C", false, IMAGE)).hasMessageContaining("đồng ý");
         assertThatThrownBy(() -> service.submit("A", "B", "C", true, new byte[20_000])).hasMessageContaining("JPEG");

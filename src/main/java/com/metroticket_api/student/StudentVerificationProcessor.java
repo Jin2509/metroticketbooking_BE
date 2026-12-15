@@ -156,8 +156,9 @@ public class StudentVerificationProcessor {
     }
 
     /**
-     * Hồ sơ vẫn nằm trong hàng đợi quá {@code app.student.ai-deadline} kể từ lúc nộp (AI tắt hoặc không phản hồi,
-     * hàng đợi dồn ứ) thì chuyển cho người duyệt. Giữ thời gian chờ tự động có giới hạn rõ ràng.
+     * Hồ sơ vẫn nằm trong hàng đợi quá {@code app.student.ai-deadline} kể từ lần xếp hàng gần nhất (lúc nộp, lúc hẹn
+     * thử lại, hoặc lúc người duyệt cho AI đọc lại) vì AI tắt hay hàng đợi dồn ứ thì chuyển cho người duyệt. Giữ thời
+     * gian chờ tự động có giới hạn rõ ràng.
      */
     @Transactional
     public int escalateOverdue() {
