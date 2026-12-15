@@ -29,19 +29,19 @@ import com.metroticket_api.workflow.WorkflowEngineService;
 class OperationConfigServiceTest {
 
     @Test
-    void acceptsConfigurationMatchingFullRoundTripCycle() {
+    void acceptsConfigurationWithMinimumTrainsEvenWhenCycleIsNotAnExactMultiple() {
         TestContext context = new TestContext();
 
         OperationConfigDtos.OperationConfigResponse response = context.service.create(1L,
-                context.request(14));
+                context.request(15));
 
         assertEquals(5, response.numberOfTrains());
-        assertEquals(14, response.headwayMinutes());
+        assertEquals(15, response.headwayMinutes());
         verify(context.configs).save(org.mockito.ArgumentMatchers.any(OperationConfig.class));
     }
 
     @Test
-    void rejectsHeadwayThatDoesNotMatchFullRoundTripCycle() {
+    void rejectsConfigurationWithFewerThanMinimumTrains() {
         TestContext context = new TestContext();
 
         assertThrows(ResponseStatusException.class, () -> context.service.create(1L, context.request(13)));

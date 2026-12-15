@@ -44,7 +44,7 @@ import com.metroticket_api.workflow.WorkflowEntityType;
  *   <li>Sửa bản APPROVED/ACTIVE/INACTIVE không ghi đè mà sinh bản DRAFT mới version = max + 1.</li>
  *   <li>Mỗi tuyến tối đa 1 bản ACTIVE (có partial unique index ở DB). Kích hoạt bản mới tự chuyển bản ACTIVE cũ
  *       sang INACTIVE trong cùng transaction.</li>
- *   <li>Mô hình lịch chạy: number_of_trains × headway = 2 × (running_time + turnaround) (một vòng khứ hồi).</li>
+ *   <li>Số tàu phải đủ để giữ giãn cách: number_of_trains ≥ ceil(2 × (running_time + turnaround) / headway).</li>
  * </ul>
  */
 @Service
@@ -397,11 +397,13 @@ public class OperationConfigService {
         }
 
         long cycleSeconds = 2L * (config.getRunningTimeMinutes() + config.getTurnaroundTimeMinutes()) * 60L;
-        long trainHeadwaySeconds = (long) config.getNumberOfTrains() * config.getHeadwayMinutes() * 60L;
-        if (trainHeadwaySeconds != cycleSeconds) {
+        long headwaySeconds = config.getHeadwayMinutes() * 60L;
+        long minTrains = (cycleSeconds + headwaySeconds - 1) / headwaySeconds;
+        if (config.getNumberOfTrains() < minTrains) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "number_of_trains × headway_minutes (" + trainHeadwaySeconds / 60 + ") phải bằng 2 × (running_time + turnaround) ("
-                            + cycleSeconds / 60 + " phút)");
+                    "Cần ít nhất " + minTrains + " đoàn tàu để đáp ứng chu kỳ "
+                            + cycleSeconds / 60 + " phút với giãn cách "
+                            + config.getHeadwayMinutes() + " phút");
         }
     }
 }
