@@ -14,3 +14,6 @@ __pycache__/
 
 # Log chạy test, không đưa lên git
 out.txt
+
+# Tài liệu của project train chatbot cần đưa lên git
+!chatbot-ml/**/*.md

@@ -38,6 +38,8 @@ public class StudentVerificationWorker {
 
     @Scheduled(fixedDelayString = "${app.student.worker-interval:5s}", initialDelayString = "${app.student.worker-interval:5s}")
     public void poll() {
+        // Luôn chạy, kể cả khi AI tắt: hồ sơ quá hạn phải được chuyển cho người duyệt
+        processor.escalateOverdue();
         if (!extractor.available()) {
             return;
         }

@@ -33,6 +33,8 @@ class WriteEndpointsSecuredTest {
                 com.metroticket_api.metro.announcement.AnnouncementController.class,
                 com.metroticket_api.payment.PaymentController.class,
                 com.metroticket_api.student.StudentVerificationController.class,
+                com.metroticket_api.approval.ChangeRequestController.class,
+                com.metroticket_api.system.SystemParamController.class,
                 com.metroticket_api.green.GreenJourneyController.class,
                 com.metroticket_api.notification.campaign.CampaignController.class,
                 com.metroticket_api.notification.MyNotificationSettingsController.class);

@@ -9,11 +9,13 @@ import java.util.UUID;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.metroticket_api.ai.GeminiProps;
 import com.metroticket_api.ai.StudentCardExtraction;
+import com.metroticket_api.audit.AuditLogService;
 import com.metroticket_api.student.StudentPolicyEvaluator.Decision;
 import com.metroticket_api.student.StudentPolicyEvaluator.Declared;
 import com.metroticket_api.student.StudentVerification.DecisionSource;
@@ -39,18 +41,23 @@ public class StudentVerificationProcessor {
     private final UserRepository users;
     private final StudentVerificationService service;
     private final GeminiProps gemini;
+    private final AuditLogService audit;
     private final Clock clock;
+    private final Duration aiDeadline;
 
     public StudentVerificationProcessor(StudentVerificationRepository verifications,
             StudentVerificationImageRepository images, StudentPolicyRepository policies, UserRepository users,
-            StudentVerificationService service, GeminiProps gemini, Clock clock) {
+            StudentVerificationService service, GeminiProps gemini, AuditLogService audit, Clock clock,
+            @Value("${app.student.ai-deadline:3m}") Duration aiDeadline) {
         this.verifications = verifications;
         this.images = images;
         this.policies = policies;
         this.users = users;
         this.service = service;
         this.gemini = gemini;
+        this.audit = audit;
         this.clock = clock;
+        this.aiDeadline = aiDeadline;
     }
 
     @Transactional
@@ -94,9 +101,17 @@ public class StudentVerificationProcessor {
         v.recordAi(ai, now);
         StudentPolicy policy = policies.current();
         String accountName = users.findById(v.getUserId()).map(u -> u.getFullName()).orElse(null);
+        LocalDate today = LocalDate.ofInstant(now, StudentVerificationService.VIETNAM);
         Decision decision = StudentPolicyEvaluator.evaluate(policy,
                 new Declared(v.getDeclaredFullName(), v.getDeclaredStudentCode(), v.getDeclaredSchool(), accountName),
-                ai, LocalDate.ofInstant(now, StudentVerificationService.VIETNAM));
+                ai, today);
+        // Một thẻ không được tự duyệt cho nhiều tài khoản: trùng mã với tài khoản khác thì chuyển người xem
+        if (decision.outcome() == StudentPolicyEvaluator.Outcome.APPROVE
+                && (service.codeUsedByOther(v.getUserId(), v.getDeclaredStudentCode(), v.getDeclaredSchool(), today, false)
+                        || service.codeUsedByOther(v.getUserId(), ai.studentCode(), v.getDeclaredSchool(), today, false))) {
+            decision = new Decision(StudentPolicyEvaluator.Outcome.REVIEW,
+                    List.of("Mã sinh viên đã được xác thực cho tài khoản khác"), null);
+        }
         String reasons = String.join("; ", decision.reasons());
         switch (decision.outcome()) {
             case APPROVE -> {
@@ -112,21 +127,51 @@ public class StudentVerificationProcessor {
                 service.notifyReview(v);
             }
         }
+        audit.log("STUDENT_AI_" + decision.outcome(), "student_verification", id,
+                "AI xử lý hồ sơ của tài khoản " + v.getUserId() + " → " + v.getStatus() + " | " + reasons);
         log.info("Hồ sơ sinh viên {} → {} ({})", id, v.getStatus(), reasons);
     }
 
-    /** Lỗi tạm thời còn lượt thử → thử lại sau (backoff tăng dần); hết lượt hoặc lỗi cố định → chờ duyệt tay. */
+    /**
+     * Lỗi tạm thời còn lượt thử và còn trong hạn xử lý tự động → thử lại sau (backoff tăng dần); hết lượt, quá hạn
+     * hoặc lỗi cố định → chuyển người duyệt, không để sinh viên chờ vô hạn.
+     */
     @Transactional
     public void fail(UUID id, String error, boolean retryable) {
         StudentVerification v = verifications.findById(id).orElse(null);
         if (v == null || v.getStatus() != StudentVerificationStatus.PROCESSING) {
             return;
         }
-        if (retryable && v.getAiAttempts() < gemini.maxAttempts()) {
-            v.retryLater(error, clock.instant().plus(gemini.retryBackoff().multipliedBy(v.getAiAttempts())));
+        Instant now = clock.instant();
+        Instant retryAt = now.plus(gemini.retryBackoff().multipliedBy(v.getAiAttempts()));
+        boolean inTime = retryAt.isBefore(v.getSubmittedAt().plus(aiDeadline));
+        if (retryable && v.getAiAttempts() < gemini.maxAttempts() && inTime) {
+            v.retryLater(error, retryAt);
             return;
         }
         v.needsReview("AI không xử lý được hồ sơ, chuyển duyệt tay", error);
+        audit.log("STUDENT_AI_ESCALATE", "student_verification", id,
+                "AI lỗi sau " + v.getAiAttempts() + " lần thử, chuyển duyệt tay | " + error);
         service.notifyReview(v);
+    }
+
+    /**
+     * Hồ sơ vẫn nằm trong hàng đợi quá {@code app.student.ai-deadline} kể từ lúc nộp (AI tắt hoặc không phản hồi,
+     * hàng đợi dồn ứ) thì chuyển cho người duyệt. Giữ thời gian chờ tự động có giới hạn rõ ràng.
+     */
+    @Transactional
+    public int escalateOverdue() {
+        Instant now = clock.instant();
+        List<UUID> ids = verifications.lockOverdueQueued(now.minus(aiDeadline));
+        for (StudentVerification v : verifications.findAllById(ids)) {
+            v.needsReview("AI chưa có kết quả sau " + aiDeadline.toMinutes() + " phút, chuyển duyệt tay", null);
+            audit.log("STUDENT_AI_TIMEOUT", "student_verification", v.getId(),
+                    "Quá " + aiDeadline.toMinutes() + " phút chưa có kết quả AI, chuyển duyệt tay");
+            service.notifyReview(v);
+        }
+        if (!ids.isEmpty()) {
+            log.warn("Chuyển {} hồ sơ sinh viên quá hạn xử lý tự động sang duyệt tay", ids.size());
+        }
+        return ids.size();
     }
 }

@@ -27,6 +27,7 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
+import com.metroticket_api.approval.ChangeRequestService;
 import com.metroticket_api.student.StudentDtos.AdminVerificationResponse;
 import com.metroticket_api.student.StudentDtos.ApproveRequest;
 import com.metroticket_api.student.StudentDtos.MyVerificationResponse;
@@ -46,10 +47,13 @@ public class StudentVerificationController {
 
     private final StudentVerificationService service;
     private final StudentPolicyService policyService;
+    private final ChangeRequestService changeRequests;
 
-    public StudentVerificationController(StudentVerificationService service, StudentPolicyService policyService) {
+    public StudentVerificationController(StudentVerificationService service, StudentPolicyService policyService,
+            ChangeRequestService changeRequests) {
         this.service = service;
         this.policyService = policyService;
+        this.changeRequests = changeRequests;
     }
 
     // ===== Sinh viên =====
@@ -144,11 +148,14 @@ public class StudentVerificationController {
         return policyService.get();
     }
 
-    @Operation(summary = "Nhập điều kiện xác thực sinh viên", description = "Gửi version hiện tại; field null giữ nguyên.")
+    @Operation(summary = "Đề xuất sửa điều kiện xác thực sinh viên",
+            description = "Gửi version hiện tại; field null giữ nguyên. Chưa có hiệu lực: trả 202 kèm đề xuất, "
+                    + "chỉ áp dụng khi người có STUDENT_POLICY_APPROVE (Manager) duyệt qua /admin/change-requests.")
     @PreAuthorize("hasAuthority('STUDENT_POLICY_MANAGE')")
     @PutMapping("/admin/student-policy")
-    public PolicyResponse updatePolicy(@Valid @RequestBody UpdatePolicyRequest request) {
-        return policyService.update(request);
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public ChangeRequestService.View updatePolicy(@Valid @RequestBody UpdatePolicyRequest request) {
+        return changeRequests.proposeStudentPolicy(request);
     }
 
     private static String detectMime(byte[] content, String fallback) {

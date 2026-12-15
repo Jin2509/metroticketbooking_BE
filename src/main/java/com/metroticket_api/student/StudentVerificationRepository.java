@@ -40,6 +40,15 @@ public interface StudentVerificationRepository extends JpaRepository<StudentVeri
             + "where v.status = com.metroticket_api.student.StudentVerificationStatus.PROCESSING and v.aiLockedAt < :staleBefore")
     int releaseStale(@Param("staleBefore") Instant staleBefore, @Param("now") Instant now);
 
+    /** Hồ sơ nộp quá hạn mà AI vẫn chưa xử lý (hàng đợi kẹt, AI tắt, hết lượt thử): để chuyển cho người duyệt. */
+    @Query(value = """
+            SELECT id FROM student_verification
+            WHERE status = 'PENDING' AND submitted_at < :before
+            FOR UPDATE SKIP LOCKED""", nativeQuery = true)
+    List<UUID> lockOverdueQueued(@Param("before") Instant before);
+
+    long countByStatusAndSubmittedAtBefore(StudentVerificationStatus status, Instant before);
+
     Optional<StudentVerification> findFirstByUserIdOrderBySubmittedAtDesc(UUID userId);
 
     List<StudentVerification> findByUserIdOrderBySubmittedAtDesc(UUID userId);
@@ -59,4 +68,19 @@ public interface StudentVerificationRepository extends JpaRepository<StudentVeri
 
     @Query("select v from StudentVerification v where v.imagePurgedAt is null and v.decidedAt is not null and v.decidedAt < :before")
     List<StudentVerification> findImagesToPurge(@Param("before") Instant before);
+
+    /**
+     * Hồ sơ của tài khoản KHÁC dùng cùng mã sinh viên (bỏ ký tự phân cách, không phân biệt hoa thường; so cả mã
+     * khai báo lẫn mã AI đọc được) mà còn hiệu lực hoặc đang xử lý. {@code code} đã chuẩn hoá bằng
+     * {@link StudentVerificationService#normalizeCode}.
+     */
+    @Query(value = """
+            SELECT * FROM student_verification v
+            WHERE v.user_id <> :userId
+              AND (upper(regexp_replace(v.declared_student_code, '[^A-Za-z0-9]', '', 'g')) = :code
+                   OR upper(regexp_replace(coalesce(v.ai_student_code, ''), '[^A-Za-z0-9]', '', 'g')) = :code)
+              AND ((v.status = 'APPROVED' AND v.approved_until >= :today)
+                   OR (:includeOpen AND v.status IN ('PENDING', 'PROCESSING', 'NEEDS_REVIEW')))""", nativeQuery = true)
+    List<StudentVerification> findOthersUsingCode(@Param("userId") UUID userId, @Param("code") String code,
+            @Param("today") LocalDate today, @Param("includeOpen") boolean includeOpen);
 }

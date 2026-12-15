@@ -77,7 +77,30 @@ public class SystemParamService {
         return params.findByParamKeyOrderByEffectiveFromDesc(parse(rawKey).key());
     }
 
-    /** @param effectiveFrom null nghĩa là áp dụng ngay */
+    /**
+     * Kiểm tra đề xuất đổi tham số mà chưa áp dụng: khoá tồn tại, giá trị trong giới hạn, mốc áp dụng không ở quá khứ.
+     *
+     * @return khoá đã chuẩn hoá (viết hoa)
+     */
+    @Transactional(readOnly = true)
+    public String validate(String rawKey, int value, Instant effectiveFrom) {
+        Spec spec = parse(rawKey);
+        checkRange(spec.key(), value, spec.min(), spec.max());
+        if (effectiveFrom != null && effectiveFrom.isBefore(clock.instant())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Thời gian áp dụng không được ở quá khứ");
+        }
+        if (params.findByParamKeyOrderByEffectiveFromDesc(spec.key()).isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không có tham số " + spec.key());
+        }
+        return spec.key();
+    }
+
+    /**
+     * Áp dụng tham số mới. Chỉ gọi từ luồng đã được duyệt ({@code ChangeRequestService}) hoặc nghiệp vụ nội bộ;
+     * API công khai chỉ gửi đề xuất.
+     *
+     * @param effectiveFrom null nghĩa là áp dụng ngay
+     */
     @Transactional
     public SystemParam update(String rawKey, int value, Instant effectiveFrom) {
         Spec spec = parse(rawKey);
