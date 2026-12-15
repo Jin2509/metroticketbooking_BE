@@ -23,8 +23,10 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import com.metroticket_api.ai.GeminiProps;
+import com.metroticket_api.audit.AuditLogService;
 import com.metroticket_api.ai.StudentCardExtractor;
 import com.metroticket_api.notification.NotificationType;
+import com.metroticket_api.rbac.PermissionCodes;
 import com.metroticket_api.security.CurrentUser;
 import com.metroticket_api.student.StudentDtos.AdminVerificationResponse;
 import com.metroticket_api.student.StudentDtos.MyVerificationResponse;
@@ -56,12 +58,15 @@ public class StudentVerificationService {
     private final StudentCardExtractor extractor;
     private final GeminiProps geminiProps;
     private final com.metroticket_api.notification.NotificationDispatcher dispatcher;
+    private final AuditLogService audit;
     private final Clock clock;
+    private final long reviewSlaHours;
 
     public StudentVerificationService(StudentVerificationRepository verifications,
             StudentVerificationImageRepository images, StudentPolicyRepository policies, UserRepository users,
             TicketProductRepository products, StudentCardExtractor extractor, GeminiProps geminiProps,
-            com.metroticket_api.notification.NotificationDispatcher dispatcher, Clock clock) {
+            com.metroticket_api.notification.NotificationDispatcher dispatcher, AuditLogService audit, Clock clock,
+            @org.springframework.beans.factory.annotation.Value("${app.student.review-sla-hours:24}") long reviewSlaHours) {
         this.verifications = verifications;
         this.images = images;
         this.policies = policies;
@@ -70,7 +75,9 @@ public class StudentVerificationService {
         this.extractor = extractor;
         this.geminiProps = geminiProps;
         this.dispatcher = dispatcher;
+        this.audit = audit;
         this.clock = clock;
+        this.reviewSlaHours = reviewSlaHours;
     }
 
     // ===================== Sinh viên =====================
@@ -104,10 +111,17 @@ public class StudentVerificationService {
             throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,
                     "Bạn đã nộp quá " + policy.getMaxSubmissionsPer30Days() + " hồ sơ trong 30 ngày");
         }
+        if (codeUsedByOther(userId, studentCode, school, today, true)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Mã sinh viên này đã được dùng để xác thực cho tài khoản khác. Nếu đây là mã của bạn, vui lòng liên hệ quầy hỗ trợ");
+        }
         StudentVerification v = new StudentVerification(userId, fullName.trim(), studentCode.trim(), school.trim(), mime,
                 now, extractor.available());
         verifications.saveAndFlush(v);
         images.save(new StudentVerificationImage(v.getId(), image));
+        if (v.getStatus() == StudentVerificationStatus.NEEDS_REVIEW) {
+            notifyReview(v); // AI chưa bật: hồ sơ đi thẳng tới người duyệt
+        }
         return mine(v);
     }
 
@@ -177,11 +191,14 @@ public class StudentVerificationService {
         return admin(v, users.findById(v.getUserId()).orElse(null));
     }
 
-    @Transactional(readOnly = true)
+    /** Ảnh thẻ là dữ liệu cá nhân: mỗi lần xem đều ghi nhật ký (nên không phải transaction chỉ đọc). */
+    @Transactional
     public StudentVerificationImage image(UUID id) {
         StudentVerification v = require(id);
-        return images.findById(v.getId()).orElseThrow(() -> new ResponseStatusException(HttpStatus.GONE,
-                "Ảnh thẻ đã được xoá theo chính sách lưu giữ dữ liệu"));
+        StudentVerificationImage image = images.findById(v.getId()).orElseThrow(() -> new ResponseStatusException(
+                HttpStatus.GONE, "Ảnh thẻ đã được xoá theo chính sách lưu giữ dữ liệu"));
+        audit.log("STUDENT_IMAGE_VIEW", "student_verification", id, "Xem ảnh thẻ của hồ sơ, tài khoản " + v.getUserId());
+        return image;
     }
 
     /** Duyệt: từ hàng chờ duyệt tay, hồ sơ AI chưa xử lý được, hoặc lật lại quyết định từ chối của AI (khiếu nại). */
@@ -202,8 +219,18 @@ public class StudentVerificationService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "Hạn ưu đãi phải sau hôm nay và không quá " + policy.getMaxValidityMonths() + " tháng");
         }
+        if (codeUsedByOther(v.getUserId(), v.getDeclaredStudentCode(), v.getDeclaredSchool(), today, false)
+                || (v.getAiStudentCode() != null
+                        && codeUsedByOther(v.getUserId(), v.getAiStudentCode(), v.getDeclaredSchool(), today, false))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Mã sinh viên này đang được xác thực cho tài khoản khác. Thu hồi hồ sơ kia trước nếu đó là gian lận");
+        }
         v.approve(DecisionSource.MANUAL, until, "Duyệt tay" + (overturnAi ? " (lật lại quyết định của AI)" : ""),
                 reviewer, blankToNull(note), clock.instant());
+        audit.log("STUDENT_APPROVE", "student_verification", id,
+                "Duyệt hồ sơ của tài khoản " + v.getUserId() + " đến " + until + (overturnAi ? " (lật lại quyết định của AI)" : "")
+                        + (blankToNull(note) == null ? "" : " | " + blankToNull(note)),
+                v.getStatus().name(), "APPROVED");
         notifyApproved(v, policy);
         return get(id);
     }
@@ -215,7 +242,10 @@ public class StudentVerificationService {
         if (v.getStatus() != StudentVerificationStatus.NEEDS_REVIEW && v.getStatus() != StudentVerificationStatus.PENDING) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Không thể từ chối hồ sơ ở trạng thái " + v.getStatus());
         }
+        String before = v.getStatus().name();
         v.reject(DecisionSource.MANUAL, "Từ chối khi duyệt tay", reviewer, reason.trim(), clock.instant());
+        audit.log("STUDENT_REJECT", "student_verification", id,
+                "Từ chối hồ sơ của tài khoản " + v.getUserId() + " | " + reason.trim(), before, "REJECTED");
         notifyRejected(v, reason.trim());
         return get(id);
     }
@@ -229,6 +259,8 @@ public class StudentVerificationService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Chỉ thu hồi được hồ sơ đã duyệt");
         }
         v.revoke(reviewer, reason.trim(), clock.instant());
+        audit.log("STUDENT_REVOKE", "student_verification", id,
+                "Thu hồi ưu đãi của tài khoản " + v.getUserId() + " | " + reason.trim(), "APPROVED", "REVOKED");
         notifyUser(v, "Ưu đãi sinh viên đã bị thu hồi", "Lý do: " + reason.trim()
                 + ". Nếu có nhầm lẫn, vui lòng nộp lại hồ sơ hoặc liên hệ quầy hỗ trợ.");
         return get(id);
@@ -248,6 +280,7 @@ public class StudentVerificationService {
             throw new ResponseStatusException(HttpStatus.GONE, "Ảnh thẻ đã bị xoá");
         }
         v.retryLater(null, clock.instant());
+        audit.log("STUDENT_RETRY_AI", "student_verification", id, "Cho AI đọc lại hồ sơ của tài khoản " + v.getUserId());
         return get(id);
     }
 
@@ -279,9 +312,41 @@ public class StudentVerificationService {
                 + ". Bạn có thể nộp lại ảnh thẻ rõ nét, đúng thông tin.");
     }
 
+    /** Hồ sơ cần người xem: báo sinh viên thời hạn cam kết và báo những người có quyền duyệt. */
     void notifyReview(StudentVerification v) {
         notifyUser(v, "Hồ sơ sinh viên đang chờ duyệt",
-                "Hệ thống cần nhân viên kiểm tra thêm hồ sơ của bạn. Kết quả sẽ được gửi trong 1–2 ngày làm việc.");
+                "Hệ thống cần nhân viên kiểm tra thêm hồ sơ của bạn. Kết quả sẽ được gửi trong vòng "
+                        + reviewSlaHours + " giờ.");
+        for (UUID reviewer : users.findActiveIdsByPermission(PermissionCodes.STUDENT_VERIFY)) {
+            if (!reviewer.equals(v.getUserId())) {
+                dispatcher.dispatch(com.metroticket_api.notification.NotificationDispatcher.Request
+                        .of(reviewer, NotificationType.STUDENT, "Có hồ sơ sinh viên cần duyệt tay",
+                                "Hồ sơ của " + v.getDeclaredFullName() + " cần xem: "
+                                        + (v.getDecisionReasons() == null ? "chờ duyệt tay" : v.getDecisionReasons())
+                                        + ". Xử lý trong " + reviewSlaHours + " giờ.")
+                        .link("/student-verifications").dedupe("STUDENT_REVIEW:" + v.getId() + ":" + reviewer));
+            }
+        }
+    }
+
+    /** Mỗi giờ: có hồ sơ chờ duyệt tay quá hạn cam kết thì nhắc người duyệt (tối đa một lần mỗi 6 giờ). */
+    @org.springframework.scheduling.annotation.Scheduled(cron = "0 0 * * * *", zone = "Asia/Ho_Chi_Minh")
+    @Transactional
+    public void remindOverdueReviews() {
+        Instant now = clock.instant();
+        long overdue = verifications.countByStatusAndSubmittedAtBefore(StudentVerificationStatus.NEEDS_REVIEW,
+                now.minus(Duration.ofHours(reviewSlaHours)));
+        if (overdue == 0) {
+            return;
+        }
+        var local = java.time.ZonedDateTime.ofInstant(now, VIETNAM);
+        String slot = local.toLocalDate() + "-" + local.getHour() / 6;
+        for (UUID reviewer : users.findActiveIdsByPermission(PermissionCodes.STUDENT_VERIFY)) {
+            dispatcher.dispatch(com.metroticket_api.notification.NotificationDispatcher.Request
+                    .of(reviewer, NotificationType.STUDENT, "Hồ sơ sinh viên quá hạn duyệt",
+                            overdue + " hồ sơ đã chờ quá " + reviewSlaHours + " giờ, cần xử lý sớm.")
+                    .high().link("/student-verifications").dedupe("STUDENT_OVERDUE:" + slot + ":" + reviewer));
+        }
     }
 
     private void notifyUser(StudentVerification v, String title, String body) {
@@ -324,8 +389,8 @@ public class StudentVerificationService {
 
     private MyVerificationResponse mine(StudentVerification v) {
         String message = switch (v.getStatus()) {
-            case PENDING, PROCESSING -> "Đang xác thực tự động, vui lòng đợi (thường vài phút)";
-            case NEEDS_REVIEW -> "Đang chờ nhân viên duyệt";
+            case PENDING, PROCESSING -> "Đang đọc thẻ tự động, thường có kết quả sau ít phút";
+            case NEEDS_REVIEW -> "Cần nhân viên xem thêm, kết quả trong vòng " + reviewSlaHours + " giờ";
             case APPROVED -> "Đã xác thực đến " + DATE.format(v.getApprovedUntil());
             case REJECTED -> v.getDecisionSource() == DecisionSource.MANUAL && v.getReviewNote() != null
                     ? "Không được duyệt: " + v.getReviewNote() : "Không được duyệt: " + v.getDecisionReasons();
@@ -348,6 +413,30 @@ public class StudentVerificationService {
 
     private static String blankToNull(String s) {
         return s == null || s.isBlank() ? null : s.trim();
+    }
+
+    /** Bỏ ký tự phân cách và viết hoa: "21 52-0001" và "21520001" là một mã. */
+    static String normalizeCode(String code) {
+        return code == null ? "" : code.replaceAll("[^A-Za-z0-9]", "").toUpperCase(java.util.Locale.ROOT);
+    }
+
+    /**
+     * Mã sinh viên này (cùng trường) đã gắn với tài khoản khác chưa. Hai tên trường coi là một khi tên đã bỏ dấu của
+     * bên này chứa bên kia ("ĐH Bách Khoa" và "Trường ĐH Bách Khoa"). Ngăn một thẻ được dùng cho nhiều tài khoản.
+     *
+     * @param includeOpen tính cả hồ sơ của người khác đang chờ xử lý (khi nộp); false: chỉ hồ sơ đã được duyệt còn hiệu lực
+     */
+    @Transactional(readOnly = true)
+    public boolean codeUsedByOther(UUID userId, String code, String school, LocalDate today, boolean includeOpen) {
+        String normalized = normalizeCode(code);
+        if (normalized.isEmpty()) {
+            return false;
+        }
+        String mine = StudentPolicyEvaluator.normalize(school == null ? "" : school);
+        return verifications.findOthersUsingCode(userId, normalized, today, includeOpen).stream().anyMatch(o -> {
+            String theirs = StudentPolicyEvaluator.normalize(o.getDeclaredSchool());
+            return mine.isEmpty() || theirs.isEmpty() || mine.contains(theirs) || theirs.contains(mine);
+        });
     }
 
     // dùng bởi StudentPolicyService

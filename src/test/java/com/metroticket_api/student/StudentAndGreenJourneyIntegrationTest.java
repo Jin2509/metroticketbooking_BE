@@ -361,4 +361,14 @@ class StudentAndGreenJourneyIntegrationTest {
                     assertThat(e.me()).isTrue();
                 });
     }
+    @Test
+    void sameStudentCodeCannotBeUsedByTwoAccounts() {
+        service.submit("Nguyễn Văn An", "SV2022001", "Đại học Bách khoa", true, IMAGE);
+
+        UUID other = user("Trần Thị Bình");
+        loginAs(other, "TICKET_BUY");
+        // mã viết khác ký tự phân cách, tên trường có thêm "Trường": vẫn là cùng một thẻ
+        assertThatThrownBy(() -> service.submit("Trần Thị Bình", "sv-2022 001", "Trường Đại học Bách khoa", true, IMAGE))
+                .hasMessageContaining("tài khoản khác");
+    }
 }

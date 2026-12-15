@@ -17,8 +17,8 @@ public record GeminiProps(
         @DefaultValue("gemini-3.8-flash") String model,
         @DefaultValue("2026-05-20") String apiRevision,
         @DefaultValue("10s") Duration connectTimeout,
-        /** Ảnh + suy luận có thể mất vài chục giây; worker chạy nền nên chấp nhận chờ lâu. */
-        @DefaultValue("90s") Duration readTimeout,
+        /** Một lần đọc thẻ thường vài giây; 45s x 3 lần thử vẫn nằm trong app.student.ai-deadline. */
+        @DefaultValue("45s") Duration readTimeout,
         /** Số lần gọi lại khi Gemini lỗi tạm thời (429/5xx/timeout) trước khi chuyển duyệt tay. */
         @DefaultValue("3") int maxAttempts,
         /** Thời gian chờ cơ sở; client nhân đôi khoảng chờ sau mỗi lần thử thất bại. */

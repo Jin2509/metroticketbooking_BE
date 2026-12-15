@@ -37,11 +37,32 @@ public class RbacService {
         return permissions.findAllByOrderByCodeAsc().stream().map(PermissionView::of).toList();
     }
 
+    /**
+     * Quyền "người sửa" và quyền "người duyệt" của cùng một việc không được nằm chung một vai trò: nếu không, vai trò
+     * đó tự đề xuất rồi tự duyệt (hoặc Admin tạo vai trò mới chứa quyền duyệt hồ sơ sinh viên để lách việc tách quyền).
+     */
+    private static final List<Set<String>> SEPARATED = List.of(
+            Set.of("STUDENT_POLICY_MANAGE", "STUDENT_POLICY_APPROVE", "STUDENT_VERIFY"),
+            Set.of("SYSTEM_PARAM_MANAGE", "SYSTEM_PARAM_APPROVE"));
+
+    private static void requireSeparatedDuties(Set<String> codes) {
+        for (Set<String> group : SEPARATED) {
+            List<String> held = group.stream().filter(codes::contains).sorted().toList();
+            boolean maker = held.stream().anyMatch(c -> c.endsWith("_MANAGE"));
+            boolean checker = held.stream().anyMatch(c -> !c.endsWith("_MANAGE"));
+            if (maker && checker) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "Không được gộp quyền sửa và quyền duyệt vào cùng một vai trò: " + held);
+            }
+        }
+    }
+
     @Transactional
     public RoleView createRole(String code, String name, Set<String> permissionCodes) {
         if (roles.existsByCode(code)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Vai trò " + code + " đã tồn tại");
         }
+        requireSeparatedDuties(permissionCodes);
         Role role = new Role(code, name.trim());
         role.replacePermissions(resolvePermissions(permissionCodes));
         roles.save(role);
@@ -57,6 +78,7 @@ public class RbacService {
             // Giữ ADMIN luôn đủ quyền, tránh tự khoá mình khỏi hệ thống
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Không được sửa quyền của vai trò ADMIN");
         }
+        requireSeparatedDuties(permissionCodes);
         role.replacePermissions(resolvePermissions(permissionCodes));
         reloadCacheAfterCommit();
         return RoleView.of(role);

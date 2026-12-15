@@ -32,6 +32,32 @@ public class StudentPolicyService {
         return PolicyResponse.of(policies.current(), verifications.aiConfigured(), verifications.aiModel());
     }
 
+    /**
+     * Kiểm tra đề xuất sửa quy tắc mà chưa áp dụng (dùng khi Admin gửi đề xuất cho Manager duyệt): phiên bản còn
+     * mới, loại vé tồn tại, thời hạn mặc định không vượt thời hạn tối đa.
+     */
+    @Transactional(readOnly = true)
+    public void validate(UpdatePolicyRequest r) {
+        StudentPolicy p = policies.current();
+        if (r.version() != p.getVersion()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Cấu hình vừa được người khác thay đổi, hãy tải lại");
+        }
+        if (r.eligibleProductCodes() != null) {
+            for (String code : r.eligibleProductCodes()) {
+                String c = code.trim().toUpperCase(Locale.ROOT);
+                if (!verifications.productExists(c)) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Không có loại vé " + c);
+                }
+            }
+        }
+        int def = r.defaultValidityMonths() != null ? r.defaultValidityMonths() : p.getDefaultValidityMonths();
+        int max = r.maxValidityMonths() != null ? r.maxValidityMonths() : p.getMaxValidityMonths();
+        if (def > max) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "defaultValidityMonths không được lớn hơn maxValidityMonths");
+        }
+    }
+
+    /** Áp dụng ngay. Chỉ gọi từ luồng đã được duyệt ({@code ChangeRequestService}); API công khai chỉ gửi đề xuất. */
     @Transactional
     public PolicyResponse update(UpdatePolicyRequest r) {
         StudentPolicy p = policies.findById((short) 1)
