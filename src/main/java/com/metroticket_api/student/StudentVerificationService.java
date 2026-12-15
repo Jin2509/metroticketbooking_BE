@@ -225,12 +225,13 @@ public class StudentVerificationService {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "Mã sinh viên này đang được xác thực cho tài khoản khác. Thu hồi hồ sơ kia trước nếu đó là gian lận");
         }
+        String before = v.getStatus().name();
         v.approve(DecisionSource.MANUAL, until, "Duyệt tay" + (overturnAi ? " (lật lại quyết định của AI)" : ""),
                 reviewer, blankToNull(note), clock.instant());
         audit.log("STUDENT_APPROVE", "student_verification", id,
                 "Duyệt hồ sơ của tài khoản " + v.getUserId() + " đến " + until + (overturnAi ? " (lật lại quyết định của AI)" : "")
                         + (blankToNull(note) == null ? "" : " | " + blankToNull(note)),
-                v.getStatus().name(), "APPROVED");
+                before, "APPROVED");
         notifyApproved(v, policy);
         return get(id);
     }

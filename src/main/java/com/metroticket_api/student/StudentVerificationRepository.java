@@ -40,10 +40,13 @@ public interface StudentVerificationRepository extends JpaRepository<StudentVeri
             + "where v.status = com.metroticket_api.student.StudentVerificationStatus.PROCESSING and v.aiLockedAt < :staleBefore")
     int releaseStale(@Param("staleBefore") Instant staleBefore, @Param("now") Instant now);
 
-    /** Hồ sơ nộp quá hạn mà AI vẫn chưa xử lý (hàng đợi kẹt, AI tắt, hết lượt thử): để chuyển cho người duyệt. */
+    /**
+     * Hồ sơ nằm trong hàng đợi quá hạn mà AI vẫn chưa xử lý (hàng đợi kẹt, AI tắt): để chuyển cho người duyệt.
+     * Tính từ lần xếp hàng gần nhất chứ không chỉ từ lúc nộp, để hồ sơ cũ được "Cho AI đọc lại" vẫn có đủ thời gian.
+     */
     @Query(value = """
             SELECT id FROM student_verification
-            WHERE status = 'PENDING' AND submitted_at < :before
+            WHERE status = 'PENDING' AND GREATEST(submitted_at, ai_next_attempt_at) < :before
             FOR UPDATE SKIP LOCKED""", nativeQuery = true)
     List<UUID> lockOverdueQueued(@Param("before") Instant before);
 
