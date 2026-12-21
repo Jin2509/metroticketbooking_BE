@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # Stage build chạy trên kiến trúc của máy build (BUILDPLATFORM): file jar không phụ thuộc CPU,
 # nên khi build image arm64 trên runner amd64 không phải chạy Maven qua giả lập QEMU (rất chậm).
-FROM --platform=$BUILDPLATFORM maven:3.9-eclipse-temurin-25 AS build
+FROM --platform=$BUILDPLATFORM maven:3.10.2-eclipse-temurin-27 AS build
 WORKDIR /source
 COPY pom.xml .
 # Cache mount: thư mục ~/.m2 được giữ giữa các lần build, không nằm trong image
