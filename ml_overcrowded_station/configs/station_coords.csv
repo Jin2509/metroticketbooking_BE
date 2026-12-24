@@ -1,0 +1,65 @@
+code,name,lines,operating,current_lat,current_lon,lat,lon,source,source_ref,confidence,shift_m,review,note
+L3A-02,Phạm Ngũ Lão,BTS-03A,0,10.768,106.6935,10.768106,106.691885,nominatim,way/285894645,LOW,177,0,"tọa độ địa danh highway/secondary, không phải vị trí nhà ga đã chốt"
+L3A-03,Ngã sáu Cộng Hòa,BTS-03A;BTS-03B,0,10.765,106.6815,10.765431,106.681676,nominatim,node/11710261025,LOW,52,0,"tọa độ địa danh junction/yes, không phải vị trí nhà ga đã chốt"
+L3A-04,Hòa Bình,BTS-03A,0,10.759,106.67,10.759,106.67,current,,LOW,0,0,chưa có nguồn mở nào khớp
+L3A-05,Chợ Lớn,BTS-03A;BTS-05,0,10.754,106.66,10.754,106.66,current,,LOW,0,0,chưa có nguồn mở nào khớp
+L3A-06,Thuận Kiều,BTS-03A,0,10.7525,106.646,10.753246,106.653385,nominatim,way/1474137786,LOW,811,0,"tọa độ địa danh amenity/restaurant, không phải vị trí nhà ga đã chốt"
+L3A-07,Phú Lâm,BTS-03A;BTS-06,0,10.7505,106.632,10.7505,106.632,current,,LOW,0,0,chưa có nguồn mở nào khớp
+L3A-08,Bến xe Miền Tây,BTS-03A,0,10.742,106.619,10.741968,106.619104,nominatim,node/11757081910,LOW,12,0,"tọa độ địa danh highway/bus_stop, không phải vị trí nhà ga đã chốt"
+L3A-09,An Lạc,BTS-03A,0,10.7285,106.6095,10.7285,106.6095,current,,LOW,0,0,chưa có nguồn mở nào khớp
+L3A-10,Tân Kiên,BTS-03A,0,10.712,106.585,10.71382,106.589326,nominatim,way/597712885,LOW,514,0,"tọa độ địa danh amenity/school, không phải vị trí nhà ga đã chốt"
+L3B-03,Hồ Con Rùa,BTS-03B,0,10.7826,106.6958,10.782588,106.695889,nominatim,node/1770193841,LOW,10,0,"tọa độ địa danh historic/monument, không phải vị trí nhà ga đã chốt"
+L3B-04,Thảo Cầm Viên,BTS-03B,0,10.7875,106.705,10.789606,106.70459,nominatim,node/8995806239,LOW,238,0,"tọa độ địa danh highway/bus_stop, không phải vị trí nhà ga đã chốt"
+L3B-05,Thị Nghè,BTS-03B,0,10.793,106.7135,10.793,106.7135,current,,LOW,0,0,chưa có nguồn mở nào khớp
+L3B-06,Hàng Xanh,BTS-03B;BTS-05,0,10.8015,106.7115,10.801649,106.711504,nominatim,way/1265471308,LOW,17,0,"tọa độ địa danh highway/primary, không phải vị trí nhà ga đã chốt"
+L3B-07,Xô Viết Nghệ Tĩnh,BTS-03B,0,10.812,106.7095,10.809742,106.7124,nominatim,way/58416052,LOW,404,0,"tọa độ địa danh highway/secondary, không phải vị trí nhà ga đã chốt"
+L3B-08,Bình Triệu,BTS-03B,0,10.831,106.711,10.827348,106.715907,nominatim,node/2891038201,LOW,672,0,"tọa độ địa danh railway/station, không phải vị trí nhà ga đã chốt"
+L3B-09,Hiệp Bình Phước,BTS-03B,0,10.846,106.719,10.852558,106.721353,nominatim,way/331794262,LOW,773,0,"tọa độ địa danh amenity/school, không phải vị trí nhà ga đã chốt"
+L4-01,Thạnh Xuân,BTS-04,0,10.874,106.68,10.874,106.68,current,,LOW,0,1,"nominatim node/11753277732 lệch 2267 m, cần duyệt tay"
+L4-02,Ngã tư Ga,BTS-04,0,10.862,106.68,10.861479,106.680145,nominatim,way/1429698893,LOW,60,0,"tọa độ địa danh junction/yes, không phải vị trí nhà ga đã chốt"
+L4-03,An Nhơn,BTS-04,0,10.841,106.678,10.841,106.678,current,,LOW,0,0,chưa có nguồn mở nào khớp
+L4-04,Gò Vấp,BTS-04,0,10.828,106.679,10.815869,106.684675,nominatim,node/2893771497,LOW,1484,0,"tọa độ địa danh railway/station, không phải vị trí nhà ga đã chốt"
+L4-05,Công viên Gia Định,BTS-04;BTS-04B,0,10.812,106.68,10.812466,106.674442,nominatim,relation/17583696,LOW,609,0,"tọa độ địa danh leisure/park, không phải vị trí nhà ga đã chốt"
+L4-06,Phú Nhuận,BTS-04;BTS-05,0,10.799,106.68,10.799,106.68,current,,LOW,0,0,chưa có nguồn mở nào khớp
+L4-07,Cầu Kiệu,BTS-04,0,10.79,106.69,10.79,106.69,current,,LOW,0,0,chưa có nguồn mở nào khớp
+L4-09,Khánh Hội,BTS-04,0,10.76,106.702,10.76,106.702,current,,LOW,0,0,chưa có nguồn mở nào khớp
+L4-10,Tân Hưng,BTS-04,0,10.747,106.7,10.747,106.7,current,,LOW,0,0,chưa có nguồn mở nào khớp
+L4-11,Nguyễn Văn Linh,BTS-04,0,10.729,106.702,10.729,106.702,current,,LOW,0,1,"nominatim way/719047529 lệch 1971 m, cần duyệt tay"
+L4-12,Phước Kiển,BTS-04,0,10.704,106.705,10.704,106.705,current,,LOW,0,1,"nominatim way/189067626 lệch 6730 m, cần duyệt tay"
+L4-13,Hiệp Phước,BTS-04,0,10.64,106.75,10.64,106.75,current,,LOW,0,0,"chưa có nguồn mở nào khớp; osm node/13606960037 trùng tên nhưng cách 22 km, là nơi khác"
+L4B-02,Sân bay Tân Sơn Nhất,BTS-04B,0,10.814,106.664,10.81065,106.664776,nominatim,way/54242195,LOW,382,0,"tọa độ địa danh aeroway/aerodrome, không phải vị trí nhà ga đã chốt"
+L4B-03,Lăng Cha Cả,BTS-04B;BTS-05,0,10.8,106.66,10.800238,106.661009,nominatim,way/1225349640,LOW,113,0,"tọa độ địa danh highway/primary, không phải vị trí nhà ga đã chốt"
+L5-01,Bến xe Cần Giuộc mới,BTS-05,0,10.69,106.64,10.69,106.64,current,,LOW,0,0,chưa có nguồn mở nào khớp
+L5-02,Bình Hưng,BTS-05,0,10.718,106.656,10.718,106.656,current,,LOW,0,0,chưa có nguồn mở nào khớp
+L5-03,Tùng Thiện Vương,BTS-05,0,10.744,106.659,10.744959,106.657324,nominatim,way/193514960,LOW,212,0,"tọa độ địa danh highway/primary, không phải vị trí nhà ga đã chốt"
+L5-05,Lý Thường Kiệt,BTS-05,0,10.768,106.656,10.774005,106.657083,nominatim,way/1163556205,LOW,678,0,"tọa độ địa danh highway/primary, không phải vị trí nhà ga đã chốt"
+L5-08,Hoàng Văn Thụ,BTS-05,0,10.799,106.672,10.800468,106.664588,nominatim,way/330071250,LOW,826,0,"tọa độ địa danh highway/primary, không phải vị trí nhà ga đã chốt"
+L5-10,Phan Đăng Lưu,BTS-05,0,10.803,106.695,10.803038,106.693625,nominatim,way/1207642913,LOW,150,0,"tọa độ địa danh highway/primary, không phải vị trí nhà ga đã chốt"
+L5-12,Cầu Sài Gòn,BTS-05,0,10.799,106.724,10.798876,106.727045,nominatim,way/1274933688,LOW,333,0,"tọa độ địa danh man_made/bridge, không phải vị trí nhà ga đã chốt"
+L6-02,Âu Cơ,BTS-06,0,10.792,106.637,10.788556,106.640682,nominatim,way/1266119093,LOW,555,0,"tọa độ địa danh highway/secondary, không phải vị trí nhà ga đã chốt"
+L6-03,Lũy Bán Bích,BTS-06,0,10.779,106.634,10.775626,106.633323,nominatim,way/692140645,LOW,382,0,"tọa độ địa danh highway/secondary, không phải vị trí nhà ga đã chốt"
+L6-04,Tân Hóa,BTS-06,0,10.765,106.634,10.765,106.634,current,,LOW,0,0,chưa có nguồn mở nào khớp
+ST001,Bến Thành,BTS-01;BTS-02;BTS-03A;BTS-04,1,10.7709609,106.6977577,10.770744,106.697746,wikidata,Q60313402,HIGH,24,0,wikidata và osm khớp trong 300 m
+ST002,Nhà hát Thành phố,BTS-01,1,10.775295,106.7018388,10.775396,106.701936,wikidata,Q60314204,HIGH,15,0,wikidata và osm khớp trong 300 m
+ST003,Ba Son,BTS-01,1,10.7818182,106.7081839,10.782042,106.708386,wikidata,Q60314200,HIGH,33,0,wikidata và osm khớp trong 300 m
+ST004,Văn Thánh,BTS-01,1,10.7960663,106.7154934,10.796093,106.715617,wikidata,Q60314194,HIGH,14,0,wikidata và osm khớp trong 300 m
+ST005,Tân Cảng,BTS-01,1,10.7985913,106.7232429,10.798542,106.72326,wikidata,Q60314173,HIGH,6,0,wikidata và osm khớp trong 300 m
+ST006,Thảo Điền,BTS-01,1,10.8004968,106.7336453,10.800278,106.733611,wikidata,Q60313686,HIGH,25,0,wikidata và osm khớp trong 300 m
+ST007,An Phú,BTS-01,1,10.8021406,106.7421864,10.801944,106.741944,wikidata,Q60314166,HIGH,34,0,wikidata và osm khớp trong 300 m
+ST008,Rạch Chiếc,BTS-01,1,10.808541,106.7552594,10.808333,106.755278,wikidata,Q60314161,HIGH,23,0,wikidata và osm khớp trong 300 m
+ST009,Phước Long,BTS-01,1,10.8214148,106.7581686,10.821389,106.758056,wikidata,Q60314158,HIGH,13,0,wikidata và osm khớp trong 300 m
+ST010,Bình Thái,BTS-01,1,10.8326469,106.7638968,10.8325,106.763889,wikidata,Q60314150,HIGH,16,0,wikidata và osm khớp trong 300 m
+ST011,Thủ Đức,BTS-01,1,10.8460297,106.7723865,10.846389,106.771389,wikidata,Q60314119,HIGH,116,0,wikidata và osm khớp trong 300 m
+ST012,Khu Công nghệ cao,BTS-01,1,10.8589881,106.7888345,10.858889,106.788889,wikidata,Q60314137,HIGH,13,0,wikidata và osm khớp trong 300 m
+ST013,Đại học Quốc gia,BTS-01,1,10.8663172,106.8012214,10.866389,106.801111,wikidata,Q60314143,HIGH,14,0,wikidata và osm khớp trong 300 m
+ST014,Bến xe Suối Tiên,BTS-01,1,10.8794994,106.8140395,10.879444,106.813889,wikidata,Q61132106,HIGH,18,0,wikidata và osm khớp trong 300 m
+ST015,Tao Đàn,BTS-02;BTS-03B,1,10.7742,106.6925,10.7725,106.691111,wikidata,Q60313424,MEDIUM,242,0,
+ST016,Dân Chủ,BTS-02,1,10.776,106.683,10.778056,106.681111,wikidata,Q60313430,MEDIUM,308,0,
+ST017,Hòa Hưng,BTS-02,1,10.7794,106.6722,10.781111,106.675,wikidata,Q60313440,MEDIUM,360,0,
+ST018,Lê Thị Riêng,BTS-02,1,10.7838,106.6668,10.786111,106.665556,wikidata,Q60313481,MEDIUM,291,0,
+ST019,Phạm Văn Hai,BTS-02,1,10.7905,106.659,10.789167,106.66,wikidata,Q60313448,MEDIUM,184,0,
+ST020,Bảy Hiền,BTS-02;BTS-05,1,10.7935,106.6527,10.792778,106.653333,wikidata,Q60313498,MEDIUM,106,0,
+ST021,Nguyễn Hồng Đào,BTS-02,1,10.7945,106.644,10.799444,106.640556,wikidata,Q60313512,MEDIUM,666,0,
+ST022,Tân Bình,BTS-02,1,10.8005,106.637,10.8005,106.637,current,,LOW,0,1,"wikidata Q60313523 lệch 3348 m, cần duyệt tay"
+ST023,Bà Queo,BTS-02;BTS-06,1,10.813,106.623,10.806944,106.634722,wikidata,Q60314970,MEDIUM,1447,0,
+ST024,Tham Lương,BTS-02,1,10.833,106.615,10.833,106.615,current,,LOW,0,0,chưa có nguồn mở nào khớp

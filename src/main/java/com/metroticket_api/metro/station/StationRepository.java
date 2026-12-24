@@ -16,6 +16,15 @@ public interface StationRepository extends JpaRepository<Station, Long> {
 
     List<Station> findByStatus(StationStatus status);
 
+    /** Ga ACTIVE nằm trên ít nhất một tuyến đang khai thác: ga chỉ thuộc tuyến quy hoạch thì khách chưa đi được. */
+    @Query("""
+            select s from Station s
+            where s.status = com.metroticket_api.metro.common.StationStatus.ACTIVE
+              and exists (select 1 from LineStation ls
+                          where ls.station = s and ls.line.status = com.metroticket_api.metro.common.MetroLineStatus.ACTIVE)
+            """)
+    List<Station> findServedStations();
+
     Page<Station> findAllByStatus(StationStatus status, Pageable pageable);
 
     @Query("select s from Station s where lower(s.nameStation) like lower(concat('%', :q, '%'))")

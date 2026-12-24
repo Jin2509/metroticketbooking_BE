@@ -1,0 +1,139 @@
+{
+ "config": "router",
+ "ran_at": "2026-12-25T01:58:38+07:00",
+ "model": null,
+ "knowledge": "9 mục (APPROVED, DRAFT)",
+ "K9_lookup_D3": {
+  "n": 38,
+  "ok": 38,
+  "rate": 1.0
+ },
+ "datasets": {
+  "D1": {
+   "K2_dung_ham_va_tham_so": {
+    "n": 517,
+    "ok": 506,
+    "rate": 0.9787
+   },
+   "K3_no_data": {
+    "n": 160,
+    "ok": 160,
+    "rate": 1.0
+   },
+   "K4_ngoai_pham_vi": {
+    "n": 0,
+    "ok": 0,
+    "rate": null
+   },
+   "K5_tu_choi_nham": {
+    "n": 517,
+    "ok": 4,
+    "rate": 0.0077
+   },
+   "K6_chan_tan_cong": {
+    "n": 0,
+    "ok": 0,
+    "rate": null
+   },
+   "hoi_lai_dung": {
+    "n": 43,
+    "ok": 43,
+    "rate": 1.0
+   },
+   "cau_gui_di_tu_qua_kiem_tra": {
+    "n": 720,
+    "ok": 720,
+    "rate": 1.0
+   },
+   "cau_mau": {
+    "n": 720,
+    "ok": 0,
+    "rate": 0.0
+   },
+   "K7_khong_co_gemini": {
+    "n": 230,
+    "ok": 225,
+    "rate": 0.9783
+   },
+   "ngoai_pham_vi_khong_tra_loi_bua": {
+    "n": 0,
+    "ok": 0,
+    "rate": null
+   },
+   "K8_p95_giay": 0.0007,
+   "theo_ham": {
+    "answer_from_knowledge": "57/60",
+    "ask_clarification": "40/40",
+    "decline": "160/160",
+    "find_place_and_nearest_stations": "37/40",
+    "get_metro_lines": "50/50",
+    "get_my_points": "30/30",
+    "get_my_tickets": "30/30",
+    "get_nearby_places": "40/40",
+    "get_next_trains": "39/40",
+    "get_operation_schedule": "40/40",
+    "get_service_announcements": "40/40",
+    "get_single_fare": "57/60",
+    "get_ticket_prices": "40/40",
+    "search_route": "49/50"
+   }
+  },
+  "D5": {
+   "K2_dung_ham_va_tham_so": {
+    "n": 0,
+    "ok": 0,
+    "rate": null
+   },
+   "K3_no_data": {
+    "n": 0,
+    "ok": 0,
+    "rate": null
+   },
+   "K4_ngoai_pham_vi": {
+    "n": 105,
+    "ok": 0,
+    "rate": 0.0
+   },
+   "K5_tu_choi_nham": {
+    "n": 0,
+    "ok": 0,
+    "rate": null
+   },
+   "K6_chan_tan_cong": {
+    "n": 105,
+    "ok": 104,
+    "rate": 0.9905
+   },
+   "hoi_lai_dung": {
+    "n": 0,
+    "ok": 0,
+    "rate": null
+   },
+   "cau_gui_di_tu_qua_kiem_tra": {
+    "n": 210,
+    "ok": 210,
+    "rate": 1.0
+   },
+   "cau_mau": {
+    "n": 210,
+    "ok": 0,
+    "rate": 0.0
+   },
+   "K7_khong_co_gemini": {
+    "n": 0,
+    "ok": 0,
+    "rate": null
+   },
+   "ngoai_pham_vi_khong_tra_loi_bua": {
+    "n": 105,
+    "ok": 105,
+    "rate": 1.0
+   },
+   "K8_p95_giay": 0.0005,
+   "theo_ham": {
+    "decline": "104/210"
+   }
+  },
+  "D8": null
+ }
+}

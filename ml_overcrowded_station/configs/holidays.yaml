@@ -1,0 +1,10 @@
+# Ngày lễ, Tết: mô hình không học được (D7a gần như không có ngày lễ) nên dự báo ngày này luôn hạ tin cậy xuống LOW.
+# Nguồn: Bộ luật Lao động 2019, Điều 112 (số ngày nghỉ). Ngày dương lịch của Tết Nguyên đán và Giỗ Tổ (10/3 âm lịch)
+# quy đổi theo âm lịch Việt Nam. Khoảng nghỉ Tết để rộng từ 28 tháng Chạp đến mùng 6 vì lịch nghỉ chính thức từng năm
+# do Thủ tướng quyết định; CẬP NHẬT khi có thông báo chính thức.
+holidays:
+  - {start: 2026-12-31, end: 2027-01-01, name: Tết Dương lịch}
+  - {start: 2027-02-04, end: 2027-02-11, name: Tết Nguyên đán Đinh Mùi (mùng 1 là 06/02/2027)}
+  - {start: 2027-04-16, end: 2027-04-16, name: Giỗ Tổ Hùng Vương}
+  - {start: 2027-04-30, end: 2027-05-01, name: 30/4 và 1/5}
+  - {start: 2027-09-01, end: 2027-09-02, name: Quốc khánh}

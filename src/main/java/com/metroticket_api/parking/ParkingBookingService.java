@@ -6,6 +6,7 @@ import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
@@ -40,6 +41,8 @@ import com.metroticket_api.ticket.QrCodeRenderer;
 public class ParkingBookingService {
 
     static final Duration MAX_DURATION = Duration.ofDays(30);
+    private static final java.time.format.DateTimeFormatter ENTRY_TIME = java.time.format.DateTimeFormatter
+            .ofPattern("HH:mm dd/MM/yyyy").withZone(java.time.ZoneId.of("Asia/Ho_Chi_Minh"));
 
     private final ParkingBookingRepository bookings;
     private final ParkingLotRepository lots;
@@ -53,11 +56,14 @@ public class ParkingBookingService {
     private final AuditLogService audit;
     private final ParkingService parking;
     private final Clock clock;
+    /** Xe được vào sớm hơn giờ đặt tối đa chừng này; phí chỉ tính theo khung giờ đã đặt. */
+    private final Duration earlyCheckIn;
 
     public ParkingBookingService(ParkingBookingRepository bookings, ParkingLotRepository lots, ParkingRateRepository rates,
             ParkingSessionRepository sessions, StaffStationService staffStations, PaymentOrderService paymentOrders,
             PaymentService payments, PaymentProps paymentProps, SystemParamService params, AuditLogService audit,
-            ParkingService parking, Clock clock) {
+            ParkingService parking, Clock clock,
+            @Value("${app.parking.booking-early-check-in:30m}") Duration earlyCheckIn) {
         this.bookings = bookings;
         this.lots = lots;
         this.rates = rates;
@@ -70,6 +76,7 @@ public class ParkingBookingService {
         this.audit = audit;
         this.parking = parking;
         this.clock = clock;
+        this.earlyCheckIn = earlyCheckIn;
     }
 
     @Transactional
@@ -169,6 +176,7 @@ public class ParkingBookingService {
                     throw new ResponseStatusException(HttpStatus.CONFLICT,
                             "Ngoài giờ nhận xe (" + lot.getOpenTime() + " – " + lot.getCloseTime() + ")");
                 }
+                requireAllowedEarly(booking, now);
                 booking.checkIn(now, operator);
             }
             case CHECKED_IN -> {
@@ -203,6 +211,30 @@ public class ParkingBookingService {
                     : "Lượt gửi xe không còn sử dụng được (" + booking.getStatus() + ")");
         }
         return QrCodeRenderer.png(booking.getQrToken(), size);
+    }
+
+    /**
+     * Vào trước giờ đặt: chỉ trong khoảng cho phép và khi bãi còn chỗ (chỗ của lượt này chỉ được giữ từ startAt). Đến
+     * đúng giờ thì luôn được vào vì chỗ đã được giữ khi đặt.
+     */
+    private void requireAllowedEarly(ParkingBooking booking, Instant now) {
+        if (!now.isBefore(booking.getStartAt())) {
+            return;
+        }
+        Instant earliest = booking.getStartAt().minus(earlyCheckIn);
+        if (now.isBefore(earliest)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Chưa tới giờ gửi xe đã đặt, nhận xe từ "
+                    + ENTRY_TIME.format(earliest));
+        }
+        Long lotId = booking.getLot().getId();
+        VehicleType type = booking.getVehicleType();
+        ParkingRate rate = rates.findForUpdate(lotId, type)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT, "Bãi không nhận loại xe " + type));
+        long used = sessions.countByLotIdAndVehicleTypeAndStatus(lotId, type, ParkingSessionStatus.PARKED)
+                + bookings.countHolding(lotId, type, now, now);
+        if (used >= rate.getCapacity()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Bãi đang hết chỗ, vui lòng quay lại đúng giờ đã đặt");
+        }
     }
 
     static int overtimeFee(Instant endAt, Instant now, int feePerHour) {

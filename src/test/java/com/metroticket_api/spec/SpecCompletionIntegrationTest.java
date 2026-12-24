@@ -372,6 +372,72 @@ class SpecCompletionIntegrationTest {
         assertThatThrownBy(() -> bookings.scan(paid.qrToken())).isInstanceOf(ResponseStatusException.class);
     }
 
+    private String paidBookingQr(Long lotId, String plate, Instant start) {
+        loginAs(passenger, "PARKING_BUY");
+        BookingResponse b = bookings.create(new CreateBookingRequest(lotId, VehicleType.MOTORBIKE, plate, start,
+                start.plus(Duration.ofHours(8)), PaymentMethod.SEPAY_QR));
+        assertThat(pay(b.payment().orderCode(), b.payment().amountVnd())).isEqualTo(SepayResult.MATCHED);
+        return bookings.mine(org.springframework.data.domain.PageRequest.of(0, 5)).getContent().stream()
+                .filter(x -> x.id().equals(b.id())).findFirst().orElseThrow().qrToken();
+    }
+
+    @Test
+    void bookedVehicleCannotEnterLongBeforeItsSlot() {
+        Long lotId = createLot(5);
+        String qr = paidBookingQr(lotId, "59A1-33333", START.plus(Duration.ofDays(10)));
+        loginAs(newUser(), "PARKING_MANAGE", "PARKING_OPERATE");
+        assertThatThrownBy(() -> bookings.scan(qr)).hasMessageContaining("Chưa tới giờ");
+
+        clock.advance(Duration.ofDays(10).minusMinutes(20));
+        assertThat(bookings.scan(qr).status()).as("sớm 20 phút thì được vào").isEqualTo(ParkingBookingStatus.CHECKED_IN);
+    }
+
+    @Test
+    void earlyEntryNeedsAFreeSpaceButTheBookedTimeIsGuaranteed() {
+        Long lotId = createLot(1);
+        String qr = paidBookingQr(lotId, "59A1-44444", START.plus(Duration.ofMinutes(20)));
+        loginAs(newUser(), "PARKING_MANAGE", "PARKING_OPERATE");
+        parking.checkIn(new com.metroticket_api.parking.ParkingDtos.CheckInRequest(lotId, VehicleType.MOTORBIKE,
+                "59A1-55555", null));
+        assertThatThrownBy(() -> bookings.scan(qr)).hasMessageContaining("hết chỗ");
+        clock.advance(Duration.ofMinutes(20));
+        assertThat(bookings.scan(qr).status()).isEqualTo(ParkingBookingStatus.CHECKED_IN);
+    }
+
+    @Test
+    void bookingsCountAgainstAvailabilityAndCapacityChanges() {
+        Long lotId = createLot(2);
+        paidBookingQr(lotId, "59A1-66666", START);
+        paidBookingQr(lotId, "59A1-77777", START.plus(Duration.ofDays(1)));
+        paidBookingQr(lotId, "59A1-88888", START.plus(Duration.ofDays(1)));
+        assertThat(parking.getLot(lotId).vehicles()).singleElement().satisfies(v -> {
+            assertThat(v.occupied()).isEqualTo(1);
+            assertThat(v.available()).isEqualTo(1);
+        });
+        loginAs(newUser(), "PARKING_MANAGE");
+        assertThatThrownBy(() -> parking.upsertRate(lotId, VehicleType.MOTORBIKE, new UpsertRateRequest(1, 5000, 3000, 100000, 0)))
+                .hasMessageContaining("đã đặt (2)");
+        parking.upsertRate(lotId, VehicleType.MOTORBIKE, new UpsertRateRequest(2, 6000, 3000, 100000, 0));
+    }
+
+    /** Lỗi DB thật lúc kích hoạt vé: transaction bị huỷ, nhưng tiền về vẫn được ghi và chờ hoàn. */
+    @Test
+    @org.springframework.transaction.annotation.Transactional(propagation = org.springframework.transaction.annotation.Propagation.NOT_SUPPORTED)
+    void moneyIsStillRecordedWhenActivationFailsInTheDatabase() {
+        clock.now.set(START.minus(Duration.ofDays(60)));
+        TicketResponse bought = tickets.purchase(new PurchaseTicketRequest("DAY_1", 1, PaymentMethod.SEPAY_QR));
+        jdbc.execute("alter table ticket add constraint tmp_no_active check (status <> 'ACTIVE') not valid");
+        try {
+            assertThat(pay(bought.payment().orderCode(), bought.payment().amountVnd())).isEqualTo(SepayResult.NEEDS_REFUND);
+        } finally {
+            jdbc.execute("alter table ticket drop constraint tmp_no_active");
+        }
+        assertThat(jdbc.queryForList("select status from payment_transaction where reference_id = ?", String.class,
+                bought.id().toString())).containsExactly("REFUND_PENDING");
+        assertThat(orders.getMine(bought.payment().orderCode()).status())
+                .isEqualTo(com.metroticket_api.payment.PaymentOrderStatus.PAID);
+    }
+
     @Test
     void parkingBookingRespectsCapacityAndExpiry() {
         Long lotId = createLot(1);

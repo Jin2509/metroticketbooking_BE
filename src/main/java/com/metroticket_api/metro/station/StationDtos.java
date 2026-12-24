@@ -98,8 +98,14 @@ public class StationDtos {
             Boolean isInterchange,
             StationStatus status,
             Instant createdAt,
-            Instant updatedAt) {
+            Instant updatedAt,
+            /* Khách đi được chưa: ga ACTIVE và nằm trên tuyến đang khai thác. null khi API không tính (ga trong danh sách của tuyến) */
+            Boolean served) {
         public static StationResponse of(Station station) {
+            return of(station, null);
+        }
+
+        public static StationResponse of(Station station, Boolean served) {
             return new StationResponse(
                     station.getId(),
                     station.getCode(),
@@ -112,7 +118,8 @@ public class StationDtos {
                     station.getIsInterchange(),
                     station.getStatus(),
                     station.getCreatedAt(),
-                    station.getUpdatedAt());
+                    station.getUpdatedAt(),
+                    served);
         }
     }
 }

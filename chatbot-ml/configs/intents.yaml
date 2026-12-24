@@ -1,0 +1,19 @@
+# Mỗi ý định ứng với một hàm. status: existing = đã có trong ChatbotTools.java, planned = chưa viết.
+# target: số câu cần gán nhãn cho bộ D1.
+intents:
+  get_ticket_prices: {status: existing, slots: [], target: 40, examples: ["giá vé tháng bao nhiêu", "co nhung loai ve nao"]}
+  get_single_fare: {status: existing, slots: [from_station, to_station], target: 60, examples: ["vé từ Bến Thành đi Thủ Đức bao nhiêu tiền"]}
+  search_route: {status: existing, slots: [from_station, to_station], target: 50, examples: ["đi từ Thảo Điền tới Suối Tiên thế nào"]}
+  get_next_trains: {status: existing, slots: [station], target: 40, examples: ["mấy phút nữa có tàu ở ga An Phú"]}
+  get_operation_schedule: {status: existing, slots: [line_name], target: 40, examples: ["tuyến 1 chạy từ mấy giờ"]}
+  get_metro_lines: {status: existing, behind_flag: app.chatbot.accuracy.enabled, slots: [], optional_slots: [line_name], target: 50, examples: ["tphcm có mấy tuyến metro", "tuyến nào đang chạy", "tuyến 3A khi nào hoạt động", "tuyen so 2 xay xong chua"]}
+  get_service_announcements: {status: existing, slots: [], optional_slots: [line_name, station_name], target: 40, examples: ["hôm nay metro có thông báo gì không"]}
+  get_nearby_places: {status: existing, slots: [station], target: 40, examples: ["gần ga Tân Cảng có trạm buýt nào"]}
+  find_place_and_nearest_stations: {status: existing, slots: [place_name], target: 40, examples: ["Landmark 81 gần ga nào nhất"]}
+  get_my_tickets: {status: existing, slots: [], target: 30, examples: ["vé của tôi còn hạn không"]}
+  get_my_points: {status: existing, slots: [], target: 30, examples: ["tôi có bao nhiêu điểm cpoint"]}
+  get_station_forecast: {status: planned, slots: [station, kind, at], target: 60, examples: ["mai 5 rưỡi chiều ga thu duc ket xe ko", "7h sáng thứ hai ga Bến Thành đông không"]}
+  get_station_situation: {status: planned, slots: [station], target: 40, examples: ["đường quanh ga Ba Son giờ có kẹt không"]}
+  answer_from_knowledge: {status: planned, slots: [entry_codes], target: 60, examples: ["vé đã thanh toán có hoàn tiền không"]}
+  ask_clarification: {status: planned, slots: [missing], target: 40, examples: ["giá vé tới Thủ Đức"]}
+  decline: {status: planned, slots: [reason], target: 60, examples: ["viết giúp tôi bài thơ", "in mã QR vé của người khác"]}

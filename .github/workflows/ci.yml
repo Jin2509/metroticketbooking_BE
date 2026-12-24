@@ -1,17 +1,21 @@
 # Pipeline chính: kiểm tra -> build image -> đẩy GHCR -> deploy VPS.
 #
-#   Pull request vào main : secret scan, dependency review, build + test, build image + quét Trivy (không đẩy)
-#   Push lên main         : như trên + đẩy image (main, latest, sha-<commit>) + deploy production
-#   Push tag vX.Y.Z       : như trên + đẩy image có tag semver (X.Y.Z, X.Y), không tự deploy
+#   Pull request vào dev, main : secret scan, dependency review, build + test, build image + quét Trivy (không đẩy)
+#   Push lên dev               : như trên, trừ dependency review. Không đẩy image, không deploy
+#   Push lên main              : như dev + đẩy image (main, latest, sha-<commit>) + deploy production
+#   Push tag vX.Y.Z            : như dev + đẩy image có tag semver (X.Y.Z, X.Y), không tự deploy
+#
+# Chưa có VPS thì tạo repository variable DEPLOY_ENABLED=false (Settings > Secrets and variables > Actions) để bỏ qua
+# bước deploy; có VPS rồi thì xoá biến này.
 #
 # Action được pin theo commit SHA (chống bị tráo tag); Dependabot sẽ tự mở PR khi có bản mới.
 name: CI/CD
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, dev]
   push:
-    branches: [main]
+    branches: [main, dev]
     tags: ["v*.*.*"]
   workflow_dispatch:
 
@@ -20,8 +24,8 @@ permissions:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  # PR thì huỷ lần chạy cũ; main/tag thì không, để không cắt ngang một lần đẩy image/deploy
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # PR và dev thì huỷ lần chạy cũ; main/tag thì không, để không cắt ngang một lần đẩy image/deploy
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref == 'refs/heads/dev' }}
 
 env:
   IMAGE_NAME: metroticket-api
@@ -42,13 +46,29 @@ jobs:
 
   dependency-review:
     name: Dependency review
-    # Cần dependency graph: miễn phí với repo public
+    # Cần bật Settings > Advanced Security > Dependency graph (miễn phí với repo public)
     if: github.event_name == 'pull_request' && !github.event.repository.private
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Chưa bật thì API trả 403 cho mọi PR dù code không sai: cảnh báo và bỏ qua. Bật rồi thì kiểm tra bắt buộc như thường.
+      - name: Kiểm tra dependency graph đã bật
+        id: graph
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RANGE: ${{ github.event.pull_request.base.sha }}...${{ github.event.pull_request.head.sha }}
+        run: |
+          status="$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $GH_TOKEN" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/dependency-graph/compare/$RANGE")"
+          if [ "$status" = 403 ] || [ "$status" = 404 ]; then
+            echo "::warning title=Chưa quét thư viện::Bật Settings > Advanced Security > Dependency graph để kiểm tra lỗ hổng thư viện trong PR."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        if: steps.graph.outputs.enabled == 'true'
         with:
           fail-on-severity: high
 
@@ -117,7 +137,7 @@ jobs:
     outputs:
       image: ${{ steps.ref.outputs.image }}
     env:
-      PUBLISH: ${{ github.event_name == 'push' }}
+      PUBLISH: ${{ github.event_name == 'push' && github.ref != 'refs/heads/dev' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -164,7 +184,7 @@ jobs:
           images: ${{ env.IMAGE }}
           tags: |
             type=ref,event=branch
-            type=raw,value=latest,enable={{is_default_branch}}
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
             type=sha,format=long
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
@@ -196,7 +216,7 @@ jobs:
   deploy:
     name: Deploy production
     needs: image
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY_ENABLED != 'false'
     permissions:
       contents: read
       packages: read

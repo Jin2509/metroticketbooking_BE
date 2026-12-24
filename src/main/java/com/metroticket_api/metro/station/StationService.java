@@ -81,20 +81,20 @@ public class StationService {
                     .map(LineStation::getStation)
                     .filter(s -> needle == null || s.getNameStation().toLowerCase().contains(needle))
                     .filter(s -> status == null || s.getStatus() == status)
-                    .map(StationResponse::of)
+                    .map(withServed())
                     .toList();
             return toPage(filtered, pageable);
         }
         if (hasQuery && status != null) {
-            return stations.searchByNameAndStatus(q.trim(), status, pageable).map(StationResponse::of);
+            return stations.searchByNameAndStatus(q.trim(), status, pageable).map(withServed());
         }
         if (hasQuery) {
-            return stations.searchByName(q.trim(), pageable).map(StationResponse::of);
+            return stations.searchByName(q.trim(), pageable).map(withServed());
         }
         if (status != null) {
-            return stations.findAllByStatus(status, pageable).map(StationResponse::of);
+            return stations.findAllByStatus(status, pageable).map(withServed());
         }
-        return stations.findAll(pageable).map(StationResponse::of);
+        return stations.findAll(pageable).map(withServed());
     }
 
     /**
@@ -102,7 +102,19 @@ public class StationService {
      */
     @Transactional(readOnly = true)
     public List<StationResponse> listAll() {
-        return stations.findAll().stream().map(StationResponse::of).toList();
+        return stations.findAll().stream().map(withServed()).toList();
+    }
+
+    /** Đổi sang response kèm cờ served; truy vấn danh sách ga đang phục vụ một lần cho cả danh sách. */
+    private java.util.function.Function<Station, StationResponse> withServed() {
+        Set<Long> served = stations.findServedStations().stream().map(Station::getId).collect(Collectors.toSet());
+        return station -> StationResponse.of(station, served.contains(station.getId()));
+    }
+
+    /** Chi tiết một ga kèm cờ served. */
+    @Transactional(readOnly = true)
+    public StationResponse get(Long stationId) {
+        return withServed().apply(getById(stationId));
     }
 
     /**
@@ -273,12 +285,13 @@ public class StationService {
         double fromLng = lng.doubleValue();
         record Candidate(Station station, double distanceKm) {
         }
-        return stations.findAll().stream()
+        // Chỉ ga khách đi được: ga của tuyến quy hoạch cũng có trạng thái ACTIVE nhưng chưa xây
+        return stations.findServedStations().stream()
                 .map(s -> new Candidate(s, haversineKm(fromLat, fromLng,
                         s.getLatitude().doubleValue(), s.getLongitude().doubleValue())))
                 .filter(c -> c.distanceKm() <= maxDistanceKm)
                 .sorted(Comparator.comparingDouble(Candidate::distanceKm))
-                .map(c -> StationResponse.of(c.station()))
+                .map(c -> StationResponse.of(c.station(), true))
                 .toList();
     }
 

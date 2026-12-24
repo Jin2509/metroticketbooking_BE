@@ -1,0 +1,25 @@
+# Dữ liệu CỐ ĐỊNH cho khung chatbot offline (src/dialog/tools.py), để test và chấm điểm lặp lại được.
+# KHÔNG phải giá vé hay giờ tàu thật: bản thật luôn lấy từ DB của backend. Không dùng file này để trả lời khách.
+fare: {productCode: SINGLE, farePerKmVnd: 1000, roundingVnd: 1000, minFareVnd: 7000}
+route: {speed_kmh: 35, dwell_seconds: 30, transfer_minutes: 5, road_factor: 1.1}
+products:
+  - {code: SINGLE, name: Vé lượt, durationUnit: DAY, durationValue: 1, priceVnd: 0, singleJourney: true, farePerKmVnd: 1000}
+  - {code: DAY_1, name: Vé 1 ngày, durationUnit: DAY, durationValue: 1, priceVnd: 40000, singleJourney: false}
+  - {code: DAY_3, name: Vé 3 ngày, durationUnit: DAY, durationValue: 3, priceVnd: 90000, singleJourney: false}
+  - {code: MONTHLY, name: Vé tháng, durationUnit: MONTH, durationValue: 1, priceVnd: 300000, singleJourney: false}
+schedules:                      # tuyến đang khai thác mà không có dòng ở đây thì trả NO_CURRENT_SCHEDULE
+  BTS-01: {serviceStartTime: "05:00", serviceEndTime: "22:00", headwayMinutes: 10, effectiveFrom: 2026-12-01, effectiveTo: null}
+announcements:
+  - {title: Điều chỉnh tần suất cuối tuần, content: "Tuyến 1 chạy 12 phút/chuyến trong ngày 26/12/2026.", severity: INFO,
+     lineCode: BTS-01, startsAt: "2026-12-20T00:00:00+07:00", endsAt: "2026-12-27T00:00:00+07:00"}
+nearby:
+  ST005:
+    facilities: [{name: Bãi xe Tân Cảng, category: PARKING, distanceMeters: 120}]
+    busStops: [{name: Trạm Tân Cảng, routes: ["Tuyến buýt 56"], distanceMeters: 80}]
+places:
+  Landmark 81: {formatted: "Landmark 81, Bình Thạnh, TP.HCM", lat: 10.7950, lon: 106.7219}
+  Chợ Bến Thành: {formatted: "Chợ Bến Thành, Quận 1, TP.HCM", lat: 10.7725, lon: 106.6980}
+  Suối Tiên: {formatted: "Khu du lịch Suối Tiên, Thủ Đức, TP.HCM", lat: 10.8662, lon: 106.8030}
+my_tickets:
+  - {ticketCode: TK-DEMO, product: Vé tháng, status: ACTIVE, validUntil: "2027-01-10T23:59:00+07:00"}
+my_points: {pointsBalance: 1250, lifetimePoints: 3000, tier: {code: SILVER, name: Bạc, minPoints: 1000}}

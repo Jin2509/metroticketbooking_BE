@@ -1,0 +1,8 @@
+# Chuỗi giả trong test và file mẫu, đã đọc từng dòng (25/12/2026). Chỉ bỏ qua đúng commit:file:dòng này;
+# khoá mới ở bất cứ đâu, kể cả trong các file này, vẫn bị chặn.
+8e62f24f96bfdba0b287774740db6b731aca26f4:src/test/java/com/metroticket_api/payment/VnpayClientTest.java:generic-api-key:21
+8e62f24f96bfdba0b287774740db6b731aca26f4:src/test/java/com/metroticket_api/payment/VnpayPaymentIntegrationTest.java:generic-api-key:83
+bca231008d9b7b6ef752adea591cbfbf39806bd8:src/test/java/com/metroticket_api/notification/push/FcmPushSenderTest.java:private-key:85
+e98fc63ae1c42b5fb8f21be53f764602c5661485:.env.example:generic-api-key:18
+e98fc63ae1c42b5fb8f21be53f764602c5661485:src/test/resources/application-test.properties:generic-api-key:10
+e98fc63ae1c42b5fb8f21be53f764602c5661485:docs/HUONG_DAN_MAIL_PHAN_QUYEN.md:generic-api-key:2310

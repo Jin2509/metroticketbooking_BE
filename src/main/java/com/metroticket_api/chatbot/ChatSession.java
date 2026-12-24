@@ -66,4 +66,6 @@ public class ChatSession {
 
     public Long getId() { return id; }
     public UUID getUserId() { return userId; }
+    public Instant getStartedAt() { return startedAt; }
+    public Instant getLastMessageAt() { return lastMessageAt; }
 }

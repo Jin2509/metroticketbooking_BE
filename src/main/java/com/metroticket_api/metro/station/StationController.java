@@ -80,7 +80,7 @@ public class StationController {
      */
     @GetMapping("/stations/{stationId}")
     public StationResponse get(@PathVariable Long stationId) {
-        return StationResponse.of(service.getById(stationId));
+        return service.get(stationId);
     }
 
     /**

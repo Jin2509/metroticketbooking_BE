@@ -1,0 +1,12 @@
+# Tham số trích từ câu hỏi. Tên trùng với tham số hàm trong ChatbotTools.java.
+from_station: {type: station, description: Ga đi}
+to_station: {type: station, description: Ga đến}
+station: {type: station, description: Ga được hỏi}
+station_name: {type: station, description: Ga để lọc thông báo}
+line_name: {type: line, description: Tên hoặc mã tuyến}
+place_name: {type: text, description: "Địa danh, địa chỉ", max_chars: 100}
+kind: {type: enum, values: [TRAFFIC, CROWD], description: Kẹt xe quanh ga hoặc độ đông khách}
+at: {type: datetime, description: "Thời điểm cần dự báo, tối đa 7 ngày tới"}
+reason: {type: enum, values: [out_of_scope, unsafe, other_account, no_data], description: Lý do từ chối}
+missing: {type: enum, values: [station, from_station, to_station, line, time, place, other], description: Thông tin còn thiếu}
+entry_codes: {type: list, description: Mã mục tri thức đã gửi trong ngữ cảnh}

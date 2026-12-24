@@ -1,0 +1,20 @@
+# Chuẩn bị dữ liệu chatbot (`python -m prep`). Đường dẫn tính từ thư mục chatbot-ml/.
+
+# Bản chụp sơ đồ tổng quát quy hoạch: dùng chung với mô hình dự báo, chỉ cập nhật ở một nơi
+# (ml_overcrowded_station: `python -m crawl stations`).
+master_plan:
+  stations: ../ml_overcrowded_station/configs/stations.csv
+  lines: ../ml_overcrowded_station/configs/lines.csv
+
+# D3: tên gọi khác của ga và tuyến (`python -m prep gazetteer`).
+gazetteer:
+  output: data/processed/d3_gazetteer
+
+# Bộ dữ liệu chatbot (định dạng: docs/specs/spec-b-chatbot-chinh-xac.md mục 6). Số lượng tối thiểu theo chatbot.md mục 5.
+datasets:
+  d0: data/processed/d0_knowledge/knowledge.jsonl
+  d1: data/processed/d1_intent_slot/d1.jsonl
+  d2: data/processed/d2_retrieval/d2.jsonl
+  d5: data/processed/d5_out_of_scope/d5.jsonl
+  d8: eval/golden/golden_D8.jsonl
+  minimum: {d0: 50, d1: 600, d2: 300, d5: 200, d8: 300}

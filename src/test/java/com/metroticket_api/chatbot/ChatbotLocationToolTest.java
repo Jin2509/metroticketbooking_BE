@@ -43,7 +43,7 @@ class ChatbotLocationToolTest {
         when(geocoding.search("Central Park")).thenReturn(List.of(
                 place("Central Park", "Central Park, D1", 10.0, 106.0, 0.91),
                 place("Central Park", "Central Park, D7", 10.01, 106.01, 0.88)));
-        when(stations.findByStatus(StationStatus.ACTIVE)).thenReturn(List.of(
+        when(stations.findServedStations()).thenReturn(List.of(
                 station("ST01", "Ga gần nhất", 10.0, 106.0)));
 
         Map<?, ?> result = result(tool(geocoding, stations).execute(
@@ -73,7 +73,7 @@ class ChatbotLocationToolTest {
         StationRepository stations = mock(StationRepository.class);
         when(geocoding.search("Landmark 81")).thenReturn(List.of(
                 place("Landmark 81", "Landmark 81, Bình Thạnh", 10.0, 106.0, 0.95)));
-        when(stations.findByStatus(StationStatus.ACTIVE)).thenReturn(List.of(
+        when(stations.findServedStations()).thenReturn(List.of(
                 station("ST02", "Ga xa hơn", 10.005, 106.0),
                 station("ST01", "Ga gần nhất", 10.001, 106.0)));
 

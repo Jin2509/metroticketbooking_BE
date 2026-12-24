@@ -1,0 +1,13 @@
+# Cấu hình dịch vụ chatbot. Khung offline `src/dialog/pipeline.py` đọc file này; backend thì chưa.
+chatbot:
+  deadline_seconds: 12
+  read_timeout_seconds: 8
+  max_attempts: 2
+  temperature: 0
+  max_output_tokens: 1024
+  first_round_function_mode: ANY
+  max_question_chars: 500
+  regenerate_attempts: 1
+  # min_cosine_similarity: null là chưa chỉnh, phải chọn trên D2. fallback_min_coverage: tỷ lệ từ của câu hỏi mà mục tri
+  # thức phải phủ thì mới dùng làm câu trả lời khi không có Gemini (BM25); đặt tạm theo FAQ_FALLBACK_COVERAGE của backend.
+  retrieval: {max_results: 3, min_cosine_similarity: null, fallback_min_coverage: 0.6}

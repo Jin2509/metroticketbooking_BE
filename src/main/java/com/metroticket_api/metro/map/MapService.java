@@ -3,20 +3,30 @@ package com.metroticket_api.metro.map;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import com.metroticket_api.metro.line.MetroLine;
 import com.metroticket_api.metro.line.MetroLineRepository;
+import com.metroticket_api.metro.line.MetroLineService;
 import com.metroticket_api.metro.map.MapDtos.MapLine;
 import com.metroticket_api.metro.map.MapDtos.MapLineStop;
 import com.metroticket_api.metro.map.MapDtos.MapStation;
 import com.metroticket_api.metro.map.MapDtos.MapTransfer;
+import com.metroticket_api.metro.map.MapDtos.MasterPlanLine;
+import com.metroticket_api.metro.map.MapDtos.MasterPlanResponse;
+import com.metroticket_api.metro.map.MapDtos.MasterPlanStation;
+import com.metroticket_api.metro.map.MapDtos.MasterPlanSummary;
 import com.metroticket_api.metro.map.MapDtos.NetworkResponse;
 import com.metroticket_api.metro.map.Network.LineInfo;
 import com.metroticket_api.metro.map.Network.StationInfo;
@@ -86,6 +96,59 @@ public class MapService {
                         t.minutes(), t.status()))
                 .toList();
         return new NetworkResponse(List.copyOf(mapLines), stations, mapTransfers);
+    }
+
+    /**
+     * Sơ đồ tổng quát: mọi tuyến theo quy hoạch (kể cả chưa khai thác) kèm thuộc tính quy hoạch và màu theo
+     * trạng thái. Khác bản đồ: bản đồ chỉ dùng tuyến đang khai thác.
+     */
+    @Transactional(readOnly = true)
+    public MasterPlanResponse masterPlan() {
+        NetworkResponse network = network();
+        Map<Long, MetroLine> entities = lines.findAll().stream()
+                .collect(Collectors.toMap(MetroLine::getId, Function.identity()));
+        List<MasterPlanLine> planLines = new ArrayList<>();
+        Set<String> operatingCodes = new HashSet<>();
+        BigDecimal operatingKm = BigDecimal.ZERO;
+        BigDecimal notOperatingKm = BigDecimal.ZERO;
+        for (MapLine line : network.lines()) {
+            MetroLine e = entities.get(line.id());
+            if (e == null) {
+                continue;
+            }
+            boolean operating = e.isOperating();
+            if (operating) {
+                operatingCodes.add(line.code());
+            }
+            BigDecimal km = operating || e.getPlannedLengthKm() == null ? line.totalDistanceKm() : e.getPlannedLengthKm();
+            if (operating) {
+                operatingKm = operatingKm.add(km);
+            } else {
+                notOperatingKm = notOperatingKm.add(km);
+            }
+            planLines.add(new MasterPlanLine(line.id(), line.code(), e.getLineNumber(), line.name(), line.colorHex(),
+                    line.status(), operating, operating ? MapDtos.OPERATING_COLOR : MapDtos.NOT_OPERATING_COLOR,
+                    e.getDisplayOrder(), e.getPlannedLengthKm(), e.getPlannedStationCount(), e.getExpectedOpenYear(),
+                    e.getOpenedAt(), line.stationCount(), line.totalDistanceKm(), line.stops()));
+        }
+        Map<Long, Integer> order = new LinkedHashMap<>();
+        entities.values().stream().sorted(MetroLineService.DISPLAY_ORDER)
+                .forEach(e -> order.put(e.getId(), order.size()));
+        planLines.sort(Comparator.comparing(l -> order.getOrDefault(l.id(), Integer.MAX_VALUE)));
+
+        List<MasterPlanStation> stations = network.stations().stream()
+                .map(s -> {
+                    List<String> operatingLines = s.lineCodes().stream().filter(operatingCodes::contains).toList();
+                    return new MasterPlanStation(s.id(), s.code(), s.name(), s.latitude(), s.longitude(), s.status(),
+                            s.interchange(), !operatingLines.isEmpty(), s.district(), s.lineCodes(), operatingLines);
+                })
+                .toList();
+        int operatingLines = (int) planLines.stream().filter(MasterPlanLine::operating).count();
+        MasterPlanSummary summary = new MasterPlanSummary(planLines.size(), operatingLines,
+                planLines.size() - operatingLines, operatingKm, notOperatingKm, stations.size(),
+                (int) stations.stream().filter(MasterPlanStation::operating).count());
+        return new MasterPlanResponse(List.copyOf(planLines), stations, network.transfers(), summary,
+                MapDtos.OPERATING_COLOR, MapDtos.NOT_OPERATING_COLOR);
     }
 
     @Transactional(readOnly = true)

@@ -1,0 +1,17 @@
+# Nguồn để NGƯỜI soạn kho tri thức D0. Không crawl và không chép nguyên văn bài báo.
+# reliability: official = được trích làm nguồn; press = chỉ để tìm manh mối, phải đối chiếu văn bản chính thức.
+sources:
+  - title: Quyết định 97/2024/QĐ-UBND của UBND TP.HCM
+    url: ""                   # chưa xác nhận đường dẫn và nội dung, cần tìm bản gốc
+    reliability: official
+    topics: [quy_tac_di_tau]
+  - title: "Báo chí: 10 hành vi bị cấm khi đi metro số 1 (PLO)"
+    url: https://plo.vn/10-hanh-vi-bi-cam-khi-di-metro-so-1-post825774.html
+    reliability: press
+    topics: [quy_tac_di_tau]
+  - title: "Báo chí: Metro số 1 dừng bán vé giấy, cho mang xe đạp gấp (Tiền Phong)"
+    url: https://tienphong.vn/metro-so-1-dung-ban-ve-giay-cho-mang-xe-dap-gap-len-tau-post1792191.html
+    reliability: press
+    topics: [mua_ve, quy_tac_di_tau]
+    note: Các bài báo cũ ghi ngược lại về xe đạp gấp. Phải ghi ngày hiệu lực cho mục này.
+topics: {mua_ve: 8, su_dung_ve: 7, hoan_tien: 5, uu_dai_sinh_vien: 6, cpoint: 6, gui_xe: 5, quy_tac_di_tau: 6, ho_tro: 4, du_lieu_giao_thong: 3}

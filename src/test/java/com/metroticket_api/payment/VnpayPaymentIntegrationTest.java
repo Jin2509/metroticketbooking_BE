@@ -123,6 +123,7 @@ class VnpayPaymentIntegrationTest {
     @Autowired TicketRepository ticketRepository;
     @Autowired PaymentTransactionRepository payments;
     @Autowired VnpayTransactionRepository vnpayTransactions;
+    @Autowired PaymentService paymentService;
 
     UUID passenger;
 
@@ -240,6 +241,49 @@ class VnpayPaymentIntegrationTest {
                 .isEqualTo("02");
         assertThat(statusOf(bought)).isEqualTo(TicketStatus.CANCELLED);
         assertThat(vnpayTransactions.findAll()).extracting(VnpayTransaction::getResult).contains(VnpayResult.NEEDS_REFUND);
+    }
+
+    @Test
+    void latePaymentIsQueuedForRefundExactlyOnce() {
+        TicketResponse bought = buyDayPass();
+        clock.advance(Duration.ofMinutes(11));
+        orders.expireOrders();
+        long txnNo = TXN_NO.incrementAndGet();
+        Map<String, String> late = callback(bought.payment().orderCode(), 40000, "00", txnNo);
+        ipn(late);
+        ipn(late);
+        for (int i = 0; i < 3; i++) { // khách tải lại trang kết quả
+            orders.handleVnpay(late, VnpayTransaction.Source.RETURN);
+        }
+
+        assertThat(vnpayTransactions.findAll()).filteredOn(t -> String.valueOf(txnNo).equals(t.getTransactionNo())).hasSize(1);
+        PaymentTransaction refund = payments.findByPurposeAndReferenceIdAndStatus(PaymentPurpose.TICKET,
+                bought.id().toString(), PaymentStatus.REFUND_PENDING).stream().reduce((a, b) -> {
+                    throw new AssertionError("Ghi hoàn tiền hai lần");
+                }).orElseThrow();
+        assertThat(refund.getAmountVnd()).isEqualTo(40000);
+        assertThat(paymentService.confirmRefunded(refund.getId()).getStatus()).isEqualTo(PaymentStatus.REFUNDED);
+    }
+
+    @Test
+    void reconciliationCoversVnpay() {
+        TicketResponse ok = buyDayPass();
+        ipn(callback(ok.payment().orderCode(), 40000, "00", TXN_NO.incrementAndGet()));
+        TicketResponse late = buyDayPass();
+        ipn(callback(late.payment().orderCode(), 40000, "24", TXN_NO.incrementAndGet()));
+        ipn(callback(late.payment().orderCode(), 40000, "00", TXN_NO.incrementAndGet()));
+
+        Instant to = clock.instant().plusSeconds(60);
+        var result = ReconciliationService.compareVnpay(START, to, vnpayTransactions.findPaidInPeriod(START, to),
+                payments.findByMethodAndCreatedAtGreaterThanEqualAndCreatedAtLessThan(PaymentMethod.VNPAY, START, to));
+        assertThat(result.gatewayCount()).as("giao dịch khách huỷ không tính").isEqualTo(2);
+        assertThat(result.matchedCount()).isEqualTo(1);
+        assertThat(result.gatewayTotalVnd()).isEqualTo(80000).isEqualTo(result.systemTotalVnd());
+        assertThat(result.mismatches()).singleElement().satisfies(m -> {
+            assertThat(m.result()).isEqualTo(SepayResult.NEEDS_REFUND);
+            assertThat(m.paymentId()).isNotNull();
+            assertThat(m.reason()).startsWith("VNPay ");
+        });
     }
 
     @Test

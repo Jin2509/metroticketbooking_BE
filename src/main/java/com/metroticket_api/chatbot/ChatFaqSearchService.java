@@ -3,14 +3,17 @@ package com.metroticket_api.chatbot;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 import io.micrometer.core.instrument.MeterRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import com.metroticket_api.chatbot.GeminiEmbeddingClient.EmbeddingException;
@@ -24,7 +27,8 @@ import com.metroticket_api.chatbot.GeminiEmbeddingClient.EmbeddingException;
 public class ChatFaqSearchService {
 
     private static final Logger log = LoggerFactory.getLogger(ChatFaqSearchService.class);
-    private static final int MAX_QUERY_TERMS = 12;
+    private static final int LEGACY_QUERY_TERMS = 12;
+    private static final int MAX_QUERY_TERMS = 30;
     private static final int MAX_RESULTS = 3;
     private static final int RRF_K = 60;
     private static final double MIN_COSINE_SIMILARITY = 0.30;
@@ -34,6 +38,14 @@ public class ChatFaqSearchService {
     private final GeminiEmbeddingClient embeddings;
     private final MeterRegistry meters;
 
+    /** Thử nghiệm: mở rộng truy vấn bằng bản bỏ dấu và viết tắt. Mặc định tắt (xem ChatbotTools). */
+    private boolean accuracyEnabled;
+
+    @Value("${app.chatbot.accuracy.enabled:false}")
+    void setAccuracyEnabled(boolean accuracyEnabled) {
+        this.accuracyEnabled = accuracyEnabled;
+    }
+
     public ChatFaqSearchService(ChatFaqRepository faqs, GeminiEmbeddingClient embeddings, MeterRegistry meters) {
         this.faqs = faqs;
         this.embeddings = embeddings;
@@ -41,7 +53,7 @@ public class ChatFaqSearchService {
     }
 
     public List<ChatFaq> search(String question) {
-        String query = toTsQuery(question);
+        String query = toTsQuery(question, accuracyEnabled);
         List<ChatFaq> lexical = query.isEmpty() ? List.of() : faqs.search(query);
         if (!embeddings.available()) {
             meters.counter("chatbot.faq.retrieval", "mode", "full_text").increment();
@@ -81,10 +93,40 @@ public class ChatFaqSearchService {
         }
     }
 
+    /** Truy vấn full-text dạng OR từ các từ của câu hỏi (cách đang chạy thật). */
     static String toTsQuery(String text) {
-        return Arrays.stream(text.toLowerCase(Locale.ROOT).split("[^\\p{L}\\p{N}]+"))
-                .filter(word -> word.length() >= 2)
-                .distinct()
+        return toTsQuery(text, false);
+    }
+
+    /**
+     * {@code expanded}: thêm bản bỏ dấu và bản mở rộng viết tắt/teencode ("ko" → "khong", "bx" → "ben xe"). Chỉ có ích
+     * khi search_vector có cả bản bỏ dấu: chạy trước chatbot-ml/proposals/faq_unaccented_search.sql.
+     */
+    static String toTsQuery(String text, boolean expanded) {
+        if (text == null) {
+            return "";
+        }
+        if (!expanded) {
+            return Arrays.stream(text.toLowerCase(Locale.ROOT).split("[^\\p{L}\\p{N}]+"))
+                    .filter(word -> word.length() >= 2)
+                    .distinct()
+                    .limit(LEGACY_QUERY_TERMS)
+                    .collect(Collectors.joining(" | "));
+        }
+        Set<String> terms = new LinkedHashSet<>();
+        for (String word : text.toLowerCase(Locale.ROOT).split("[^\\p{L}\\p{N}]+")) {
+            if (word.length() >= 2) {
+                terms.add(word);
+                terms.add(ChatText.fold(word));
+            }
+        }
+        for (String word : ChatText.questionKey(text).split(" ")) {
+            if (word.length() >= 2) {
+                terms.add(word);
+            }
+        }
+        return terms.stream()
+                .filter(term -> !term.isBlank() && !term.contains(" "))
                 .limit(MAX_QUERY_TERMS)
                 .collect(Collectors.joining(" | "));
     }

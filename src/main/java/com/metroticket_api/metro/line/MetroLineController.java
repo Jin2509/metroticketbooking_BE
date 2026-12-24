@@ -11,6 +11,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -24,6 +25,7 @@ import com.metroticket_api.metro.common.MetroLineStatus;
 import com.metroticket_api.metro.line.MetroLineDtos.CreateLineRequest;
 import com.metroticket_api.metro.line.MetroLineDtos.LineResponse;
 import com.metroticket_api.metro.line.MetroLineDtos.UpdateLineRequest;
+import com.metroticket_api.metro.line.MetroLineDtos.UpdateLineStatusRequest;
 import com.metroticket_api.metro.station.LineTransferDtos.LineTransferResponse;
 import com.metroticket_api.metro.station.StationDtos;
 import com.metroticket_api.metro.station.StationDtos.AddLineStationRequest;
@@ -96,6 +98,16 @@ public class MetroLineController {
     @PutMapping("/lines/{lineId}")
     public LineResponse update(@PathVariable Long lineId, @Valid @RequestBody UpdateLineRequest request) {
         return service.update(lineId, request);
+    }
+
+    /**
+     * Đổi trạng thái tuyến: đưa tuyến quy hoạch vào khai thác (ACTIVE) hoặc ngược lại.
+     * Mobile đọc lại trạng thái này để tô màu sơ đồ tổng quát và lọc bản đồ.
+     */
+    @PreAuthorize("hasAuthority('STATION_MANAGE')")
+    @PatchMapping("/lines/{lineId}/status")
+    public LineResponse updateStatus(@PathVariable Long lineId, @Valid @RequestBody UpdateLineStatusRequest request) {
+        return service.updateStatus(lineId, request);
     }
 
     /**

@@ -15,6 +15,9 @@ public interface ChatMessageRepository extends JpaRepository<ChatMessage, Long> 
 
     List<ChatMessage> findBySessionIdOrderByIdDesc(Long sessionId, Pageable pageable);
 
+    /** Tin nhắn từ mốc thời gian theo thứ tự gửi, có giới hạn số dòng (thống kê quản trị). */
+    List<ChatMessage> findByCreatedAtGreaterThanEqualOrderByIdAsc(Instant since, Pageable pageable);
+
     @Query("""
             select count(m) from ChatMessage m, ChatSession s
             where s.id = m.sessionId and s.userId = :userId

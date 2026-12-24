@@ -235,13 +235,14 @@ INSERT INTO app_user (id, email, password_hash, full_name, status, created_at, e
 
     INSERT INTO parking_monthly_pass (
         id, pass_code, user_id, lot_id, vehicle_type, plate_number,
-        price_vnd, valid_from, valid_until, status, created_at, updated_at
+        price_vnd, valid_from, valid_until, status, created_at, updated_at, qr_token
     )
     SELECT
         'd7000000-0000-0000-0000-000000000001', 'DEMO-PASS-001', u.id, pl.id,
         'MOTORBIKE', '59X112345', 120000,
         CURRENT_TIMESTAMP - INTERVAL '5 days', CURRENT_TIMESTAMP + INTERVAL '25 days',
-        'ACTIVE', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+        'ACTIVE', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP,
+        replace(gen_random_uuid()::text, '-', '') || replace(gen_random_uuid()::text, '-', '')
     FROM app_user u
     JOIN parking_lot pl ON pl.code = 'PK-ST001'
     WHERE lower(u.email) = 'passenger.demo@metroticket.test'
@@ -678,7 +679,7 @@ INSERT INTO app_user (id, email, password_hash, full_name, status, created_at, e
 
     INSERT INTO parking_monthly_pass (
         id, pass_code, user_id, lot_id, vehicle_type, plate_number,
-        price_vnd, valid_from, valid_until, status, created_at, updated_at
+        price_vnd, valid_from, valid_until, status, created_at, updated_at, qr_token
     )
     SELECT
         md5('metroticket-extended-demo-pass-' || n)::uuid,
@@ -692,7 +693,8 @@ INSERT INTO app_user (id, email, password_hash, full_name, status, created_at, e
         CURRENT_TIMESTAMP + INTERVAL '25 days',
         'ACTIVE',
         CURRENT_TIMESTAMP,
-        CURRENT_TIMESTAMP
+        CURRENT_TIMESTAMP,
+        replace(gen_random_uuid()::text, '-', '') || replace(gen_random_uuid()::text, '-', '')
     FROM generate_series(1, 6) AS n
     JOIN app_user u ON u.email = 'demo.passenger.' || lpad(n::text, 2, '0') || '@metroticket.test'
     JOIN parking_lot pl ON pl.code = CASE mod(n - 1, 4)

@@ -6,6 +6,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.metroticket_api.metro.map.MapDtos.MasterPlanResponse;
 import com.metroticket_api.metro.map.MapDtos.NetworkResponse;
 import com.metroticket_api.metro.map.RoutePlanner.Journey;
 import com.metroticket_api.metro.map.RoutePlanner.Optimize;
@@ -33,6 +34,14 @@ public class MapController {
     @GetMapping("/map/network")
     public NetworkResponse network() {
         return mapService.network();
+    }
+
+    @Operation(summary = "Sơ đồ tổng quát quy hoạch",
+            description = "Mọi tuyến theo quy hoạch, kể cả chưa khai thác. operating=true (màu xanh) là đang khai thác, "
+                    + "false (màu đỏ) là quy hoạch/đang xây dựng/ngừng. Bản đồ chỉ nên vẽ tuyến operating.")
+    @GetMapping("/map/master-plan")
+    public MasterPlanResponse masterPlan() {
+        return mapService.masterPlan();
     }
 
     @Operation(summary = "Tìm đường giữa 2 ga", description = "optimize=FASTEST (mặc định) hoặc SHORTEST. Trả về các chặng, điểm chuyển tuyến, tổng km và thời gian.")

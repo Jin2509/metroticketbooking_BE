@@ -16,8 +16,6 @@ import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -55,13 +53,12 @@ import com.metroticket_api.user.UserRepository;
  *   <li>CO2 tiết kiệm = km × (phát thải xe máy − phát thải Metro) g/km; điểm = km × điểm/km (làm tròn xuống).</li>
  *   <li>Chống "cày điểm": ra cùng ga lúc vào, chuyến quá ngắn (&lt; min phút), quá dài (&gt; max phút), hoặc vượt số chuyến
  *       tính điểm mỗi ngày → vẫn ghi nhận chuyến nhưng 0 điểm, kèm lý do.</li>
- *   <li>Lỗi khi tính (vd. không tìm được lộ trình) không bao giờ làm hỏng lượt quẹt ra ở cổng.</li>
+ *   <li>Chuyến được ghi trong transaction riêng sau khi lượt quẹt ra đã commit, nên lỗi ở đây không làm hỏng lượt quẹt.</li>
  * </ul>
  */
 @Service
 public class GreenJourneyService {
 
-    private static final Logger log = LoggerFactory.getLogger(GreenJourneyService.class);
     static final ZoneId VIETNAM = ZoneId.of("Asia/Ho_Chi_Minh");
 
     private final GreenTripRepository trips;
@@ -90,42 +87,49 @@ public class GreenJourneyService {
     public record Calculation(BigDecimal distanceKm, int co2Grams, int points, boolean counted, String reason) {
     }
 
-    /** Gọi từ GateService khi chấp nhận quẹt ra, trong cùng transaction. */
+    /** Gọi từ GateService khi chấp nhận quẹt ra: chuyến được ghi sau khi lượt quẹt đã commit (TripCompletedListener). */
+    public void tripCompleted(TripCompleted trip) {
+        events.publishEvent(trip);
+    }
+
+    /** Ghi chuyến đi vào Hành trình xanh, trong transaction của nơi gọi. Lỗi được ném ra để transaction đó huỷ hẳn. */
     @Transactional(propagation = Propagation.MANDATORY)
-    public void recordTrip(UUID userId, UUID ticketId, Station entry, Instant entryAt, Station exit, Instant exitAt) {
-        try {
-            GreenJourneySettings settings = settingsRepository.current();
-            if (!settings.isEnabled() || entry == null || entryAt == null || trips.existsByTicketIdAndEntryAt(ticketId, entryAt)) {
-                return;
-            }
-            BigDecimal distance = BigDecimal.ZERO;
-            if (!entry.getId().equals(exit.getId())) {
-                distance = new RoutePlanner(mapService.loadNetwork())
-                        .plan(entry.getId(), exit.getId(), Optimize.SHORTEST)
-                        .map(RoutePlanner.Journey::totalDistanceKm)
-                        .orElse(BigDecimal.ZERO);
-            }
-            Instant dayStart = LocalDate.ofInstant(exitAt, VIETNAM).atStartOfDay(VIETNAM).toInstant();
-            long countedToday = trips.countByUserIdAndCountedTrueAndExitAtGreaterThanEqual(userId, dayStart);
-            Calculation c = calculate(settings, entry.getId().equals(exit.getId()), distance,
-                    Duration.between(entryAt, exitAt), countedToday);
-            long before = c.counted() ? trips.totalsFor(userId, Instant.EPOCH).getCo2Grams() : 0;
-            GreenTrip trip = trips.save(new GreenTrip(userId, ticketId, entry, exit, entryAt, exitAt, c.distanceKm(),
-                    c.co2Grams(), c.points(), c.counted(), c.reason(), clock.instant()));
-            if (c.counted() && c.points() > 0) {
-                events.publishEvent(new TripRewarded(userId, trip.getId(), c.points()));
-            }
-            GreenLevel was = GreenLevel.of(before);
-            GreenLevel now = GreenLevel.of(before + c.co2Grams());
-            if (c.counted() && now != was && notifier != null) {
-                notifier.dispatch(com.metroticket_api.notification.NotificationDispatcher.Request
-                        .of(userId, com.metroticket_api.notification.NotificationType.GREEN_JOURNEY,
-                                "Chúc mừng! Bạn đạt cấp " + now.label(),
-                                "Bạn đã giúp giảm " + kg(before + c.co2Grams()) + " kg CO2 nhờ đi Metro.")
-                        .link("/green-journey").dedupe("GREEN_LEVEL:" + now.name()));
-            }
-        } catch (RuntimeException e) {
-            log.warn("Không ghi được Hành trình xanh cho vé {}: {}", ticketId, e.getMessage());
+    public void recordTrip(TripCompleted completed) {
+        UUID userId = completed.userId();
+        UUID ticketId = completed.ticketId();
+        Station entry = completed.entry();
+        Instant entryAt = completed.entryAt();
+        Station exit = completed.exit();
+        Instant exitAt = completed.exitAt();
+        GreenJourneySettings settings = settingsRepository.current();
+        if (!settings.isEnabled() || entry == null || entryAt == null || trips.existsByTicketIdAndEntryAt(ticketId, entryAt)) {
+            return;
+        }
+        BigDecimal distance = BigDecimal.ZERO;
+        if (!entry.getId().equals(exit.getId())) {
+            distance = new RoutePlanner(mapService.loadNetwork())
+                    .plan(entry.getId(), exit.getId(), Optimize.SHORTEST)
+                    .map(RoutePlanner.Journey::totalDistanceKm)
+                    .orElse(BigDecimal.ZERO);
+        }
+        Instant dayStart = LocalDate.ofInstant(exitAt, VIETNAM).atStartOfDay(VIETNAM).toInstant();
+        long countedToday = trips.countByUserIdAndCountedTrueAndExitAtGreaterThanEqual(userId, dayStart);
+        Calculation c = calculate(settings, entry.getId().equals(exit.getId()), distance,
+                Duration.between(entryAt, exitAt), countedToday);
+        long before = c.counted() ? trips.totalsFor(userId, Instant.EPOCH).getCo2Grams() : 0;
+        GreenTrip trip = trips.save(new GreenTrip(userId, ticketId, entry, exit, entryAt, exitAt, c.distanceKm(),
+                c.co2Grams(), c.points(), c.counted(), c.reason(), clock.instant()));
+        if (c.counted() && c.points() > 0) {
+            events.publishEvent(new TripRewarded(userId, trip.getId(), c.points()));
+        }
+        GreenLevel was = GreenLevel.of(before);
+        GreenLevel now = GreenLevel.of(before + c.co2Grams());
+        if (c.counted() && now != was && notifier != null) {
+            notifier.dispatch(com.metroticket_api.notification.NotificationDispatcher.Request
+                    .of(userId, com.metroticket_api.notification.NotificationType.GREEN_JOURNEY,
+                            "Chúc mừng! Bạn đạt cấp " + now.label(),
+                            "Bạn đã giúp giảm " + kg(before + c.co2Grams()) + " kg CO2 nhờ đi Metro.")
+                    .link("/green-journey").dedupe("GREEN_LEVEL:" + now.name()));
         }
     }
 
@@ -270,9 +274,9 @@ public class GreenJourneyService {
         return sb.toString();
     }
 
-    private static YearMonth parseMonth(String month) {
+    private YearMonth parseMonth(String month) {
         if (month == null || month.isBlank()) {
-            return YearMonth.now(ZoneId.of("Asia/Ho_Chi_Minh"));
+            return YearMonth.now(clock.withZone(VIETNAM));
         }
         try {
             return YearMonth.parse(month);

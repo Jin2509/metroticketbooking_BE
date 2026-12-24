@@ -159,10 +159,10 @@ class LineStationIntegrationTest {
 
     @Test
     void cannotDeleteStationThatHasParkingLotEvenAfterLeavingLine() {
-        // Seed có bãi xe PK-ST001 tại ga ST001
-        service.removeStationFromLine(lineId, ids.get("ST001"));
+        // Seed có bãi xe PK-ST014 tại ga ST014 (ST001 là ga chuyển tuyến nên không gỡ khỏi tuyến được)
+        service.removeStationFromLine(lineId, ids.get("ST014"));
 
-        assertThatThrownBy(() -> service.delete(ids.get("ST001")))
+        assertThatThrownBy(() -> service.delete(ids.get("ST014")))
                 .isInstanceOfSatisfying(ResponseStatusException.class, e -> {
                     assertThat(e.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
                     assertThat(e.getReason()).contains("bãi xe").contains("INACTIVE");
@@ -206,6 +206,17 @@ class LineStationIntegrationTest {
         List<StationResponse> near = service.nearest(new BigDecimal("10.7709609"), new BigDecimal("106.6977577"), 1.0);
 
         assertThat(near).extracting(StationResponse::code).containsExactly("ST001", "ST002");
+    }
+
+    @Test
+    void plannedStationsAreNotOfferedToPassengers() {
+        // Quanh ga quy hoạch Chợ Lớn chưa có ga nào khai thác
+        assertThat(service.nearest(new BigDecimal("10.7540"), new BigDecimal("106.6600"), 2)).isEmpty();
+
+        assertThat(service.listAll()).filteredOn(s -> Boolean.TRUE.equals(s.served())).hasSize(14);
+        assertThat(service.listAll()).filteredOn(s -> s.code().equals("L3A-05")).singleElement()
+                .satisfies(s -> assertThat(s.served()).isFalse());
+        assertThat(service.get(ids.get("ST001")).served()).isTrue();
     }
 
     @Test

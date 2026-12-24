@@ -9,6 +9,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
+import com.metroticket_api.security.CurrentUser;
 import com.metroticket_api.external.facility.GeoapifyGeocodingClient.PlaceCandidate;
 
 /** Tìm địa điểm theo tên cho ô "Bạn muốn đi đâu?". Khoá Geoapify nằm ở server, app không giữ. */
@@ -17,8 +18,10 @@ import com.metroticket_api.external.facility.GeoapifyGeocodingClient.PlaceCandid
 public class PlaceController {
 
     private final GeoapifyGeocodingClient geocoding;
+    private final PlaceSearchLimiter limiter;
 
-    public PlaceController(GeoapifyGeocodingClient geocoding) {
+    public PlaceController(GeoapifyGeocodingClient geocoding, PlaceSearchLimiter limiter) {
+        this.limiter = limiter;
         this.geocoding = geocoding;
     }
 
@@ -28,6 +31,7 @@ public class PlaceController {
         if (text.length() < 3 || text.length() > 100) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Từ khoá cần từ 3 đến 100 ký tự");
         }
+        limiter.acquire(CurrentUser.id());
         return geocoding.search(text);
     }
 }

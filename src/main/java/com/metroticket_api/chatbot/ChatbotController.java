@@ -20,6 +20,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -55,10 +56,12 @@ public class ChatbotController {
 
     private final ChatbotService chatbot;
     private final ChatFaqService faqs;
+    private final ChatbotAdminService admin;
 
-    public ChatbotController(ChatbotService chatbot, ChatFaqService faqs) {
+    public ChatbotController(ChatbotService chatbot, ChatFaqService faqs, ChatbotAdminService admin) {
         this.chatbot = chatbot;
         this.faqs = faqs;
+        this.admin = admin;
     }
 
     @PreAuthorize("hasAuthority('CHATBOT_USE')")
@@ -108,5 +111,31 @@ public class ChatbotController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void deleteFaq(@PathVariable Long id) {
         faqs.delete(id);
+    }
+
+    @PreAuthorize("hasAuthority('CHATBOT_MANAGE')")
+    @GetMapping("/admin/chatbot/stats")
+    public ChatbotAdminService.Stats stats(@RequestParam(defaultValue = "7") int days) {
+        return admin.stats(days);
+    }
+
+    @PreAuthorize("hasAuthority('CHATBOT_MANAGE')")
+    @GetMapping("/admin/chatbot/unanswered")
+    public List<ChatbotAdminService.UnansweredQuestion> unanswered(@RequestParam(defaultValue = "30") int days) {
+        return admin.unanswered(days);
+    }
+
+    @PreAuthorize("hasAuthority('CHATBOT_MANAGE')")
+    @GetMapping("/admin/chatbot/sessions")
+    public Page<ChatbotAdminService.SessionSummary> sessions(@RequestParam(defaultValue = "7") int days,
+            @RequestParam(defaultValue = "ALL") ChatbotAdminService.SessionFlag flag,
+            @RequestParam(required = false) String q, @PageableDefault(size = 20) Pageable pageable) {
+        return admin.sessions(days, flag, q, pageable);
+    }
+
+    @PreAuthorize("hasAuthority('CHATBOT_MANAGE')")
+    @GetMapping("/admin/chatbot/sessions/{sessionId}")
+    public ChatbotAdminService.SessionDetail session(@PathVariable Long sessionId) {
+        return admin.session(sessionId);
     }
 }

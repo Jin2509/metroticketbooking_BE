@@ -129,7 +129,8 @@ public class GateService {
                 Instant entryAt = ticket.getLastEntryAt();
                 ticket.exit(now);
                 if (greenJourney != null) {
-                    greenJourney.recordTrip(ticket.getUserId(), ticket.getId(), entry, entryAt, station, now);
+                    greenJourney.tripCompleted(new com.metroticket_api.green.TripCompleted(ticket.getUserId(),
+                            ticket.getId(), entry, entryAt, station, now));
                 }
             }
         }

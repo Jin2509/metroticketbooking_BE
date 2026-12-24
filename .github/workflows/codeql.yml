@@ -4,9 +4,9 @@ name: CodeQL
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, dev]
   push:
-    branches: [main]
+    branches: [main, dev]
   schedule:
     - cron: "23 2 * * 1" # thứ Hai hằng tuần, bắt các lỗ hổng mới được công bố
 

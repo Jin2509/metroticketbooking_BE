@@ -117,6 +117,13 @@ class StudentAndGreenJourneyIntegrationTest {
         @Override public Instant instant() { return now.get(); }
     }
 
+    record TripRecorder(GreenJourneyService green) {
+        @org.springframework.context.event.EventListener
+        public void on(com.metroticket_api.green.TripCompleted trip) {
+            green.recordTrip(trip);
+        }
+    }
+
     @TestConfiguration(proxyBeanMethods = false)
     @EnableConfigurationProperties({ PaymentProps.class, com.metroticket_api.payment.VnpayProps.class, GeminiProps.class })
     static class Config {
@@ -128,6 +135,8 @@ class StudentAndGreenJourneyIntegrationTest {
         @Bean @ServiceConnection PostgreSQLContainer postgres() { return TestPostgresContainer.create(); }
         @Bean MutableClock clock() { return new MutableClock(); }
         @Bean FakeExtractor extractor() { return new FakeExtractor(); }
+        /** Test chạy trong một transaction không commit nên ghi chuyến ngay thay cho listener AFTER_COMMIT. */
+        @Bean TripRecorder tripRecorder(GreenJourneyService green) { return new TripRecorder(green); }
         @Bean NotificationService notificationService() { return mock(NotificationService.class); }
     }
 

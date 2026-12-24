@@ -1,8 +1,6 @@
-# Dữ liệu thô / trung gian và trọng số mô hình không đưa lên git (file lớn)
-data/raw/*
+# Dữ liệu trung gian và trọng số mô hình không đưa lên git (file lớn)
 data/interim/*
 models/*
-!data/raw/.gitkeep
 !data/interim/.gitkeep
 !models/.gitkeep
 !models/model_card.md
@@ -10,3 +8,9 @@ __pycache__/
 .venv/
 *.onnx
 *.pt
+
+# Từng câu trả lời khi chấm điểm (lớn, sinh lại được)
+eval/reports/*/traces.jsonl
+
+# Khóa API
+.env

@@ -1,6 +1,7 @@
 package com.metroticket_api.parking;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -46,4 +47,25 @@ public interface ParkingBookingRepository extends JpaRepository<ParkingBooking, 
     @Query(value = "select b from ParkingBooking b join fetch b.lot where b.userId = :userId order by b.createdAt desc",
             countQuery = "select count(b) from ParkingBooking b where b.userId = :userId")
     Page<ParkingBooking> findMine(UUID userId, Pageable pageable);
+
+    /** Số chỗ đang bị lượt đặt giữ tại {@code now}, theo bãi và loại xe: [lotId, vehicleType, count]. */
+    @Query("""
+            select b.lot.id, b.vehicleType, count(b) from ParkingBooking b
+            where b.lot.id in :lotIds
+              and (b.status = com.metroticket_api.parking.ParkingBookingStatus.CHECKED_IN
+                   or (b.status in (com.metroticket_api.parking.ParkingBookingStatus.PENDING_PAYMENT,
+                                    com.metroticket_api.parking.ParkingBookingStatus.PAID)
+                       and b.startAt <= :now and b.endAt >= :now))
+            group by b.lot.id, b.vehicleType
+            """)
+    List<Object[]> countHoldingByLot(java.util.Collection<Long> lotIds, Instant now);
+
+    /** Giờ bắt đầu của các lượt đặt sắp tới chưa gửi xe. */
+    @Query("""
+            select distinct b.startAt from ParkingBooking b
+            where b.lot.id = :lotId and b.vehicleType = :type and b.startAt > :now
+              and b.status in (com.metroticket_api.parking.ParkingBookingStatus.PENDING_PAYMENT,
+                               com.metroticket_api.parking.ParkingBookingStatus.PAID)
+            """)
+    List<Instant> findUpcomingStarts(Long lotId, VehicleType type, Instant now);
 }

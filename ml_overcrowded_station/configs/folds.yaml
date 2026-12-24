@@ -1,0 +1,9 @@
+# Các cụm ga của phép thử T2 (spec A mục 6). L4-13 không có đoạn đường nào trong D7a nên không thuộc cụm nào.
+folds:
+  1: [L3A-02, L3A-03, L3B-03, L3B-04, L4-04, L4-06, L4-07, L4-09, L5-10, ST001, ST002, ST003, ST015, ST016, ST017]
+  2: [ST011, ST012, ST013, ST014]
+  3: [L3A-07, L3A-08, L3A-09, L3A-10, L5-01]
+  4: [L3B-09, L4-01, L4-02, L4-03]
+  5: [L3B-05, L3B-06, L3B-07, L3B-08, L5-12, ST004, ST005, ST006, ST007, ST008, ST009, ST010]
+  6: [L4-05, L4B-02, L4B-03, L5-05, L5-08, L6-02, L6-03, L6-04, ST018, ST019, ST020, ST021, ST022, ST023, ST024]
+  7: [L3A-04, L3A-05, L3A-06, L4-10, L4-11, L4-12, L5-02, L5-03]

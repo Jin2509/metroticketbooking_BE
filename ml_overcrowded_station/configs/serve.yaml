@@ -1,0 +1,15 @@
+# Cấu hình dịch vụ dự báo kẹt xe và mức đông quanh ga. CHƯA có code nào đọc file này.
+forecast:
+  host: 127.0.0.1
+  port: 8090
+  horizon_days: 7
+  refresh_hours: 6
+  new_station_scan_minutes: 10
+  confidence_tiers:          # dùng bậc đầu tiên thỏa điều kiện
+    - {basis: STATION_CALIBRATED, requires: own_measurement_weeks>=4, max_confidence: HIGH}
+    - {basis: MODEL, requires: all_features, max_confidence: MEDIUM}
+    - {basis: MODEL_PARTIAL, requires: coordinates, max_confidence: LOW}
+    - {basis: BASELINE, requires: none, max_confidence: LOW}
+  outside_training_area_confidence: LOW
+  # Ga có tọa độ gần đúng (cột source trong configs/station_coords.csv): đặc trưng vị trí tính trên điểm gần đúng.
+  approximate_coordinates: {sources: [nominatim, current], max_confidence: LOW}

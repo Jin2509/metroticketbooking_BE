@@ -19,6 +19,12 @@ public class ChatMessage {
 
     public enum Feedback { LIKE, DISLIKE }
 
+    /**
+     * Kết quả câu trả lời của bot: trả lời được, hỏi lại cho rõ, dùng FAQ dự phòng khi mô hình lỗi, hoặc không trả
+     * lời được. Quản trị lọc theo cột này để bổ sung kho tri thức.
+     */
+    public enum Outcome { ANSWERED, CLARIFICATION, FAQ_FALLBACK, UNAVAILABLE }
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
@@ -46,6 +52,10 @@ public class ChatMessage {
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
+    @Enumerated(EnumType.STRING)
+    @Column(length = 20)
+    private Outcome outcome;
+
     /** JSON danh sách MapItem mà câu trả lời nhắc tới; null nếu không có. */
     @Column(name = "map_items", columnDefinition = "TEXT")
     private String mapItems;
@@ -66,6 +76,10 @@ public class ChatMessage {
         mapItems = json;
     }
 
+    void markOutcome(Outcome value) {
+        outcome = value;
+    }
+
     void rate(Feedback value) {
         feedback = value;
     }
@@ -78,4 +92,6 @@ public class ChatMessage {
     public Feedback getFeedback() { return feedback; }
     public Instant getCreatedAt() { return createdAt; }
     public String getMapItems() { return mapItems; }
+    public Integer getResponseTimeMs() { return responseTimeMs; }
+    public Outcome getOutcome() { return outcome; }
 }

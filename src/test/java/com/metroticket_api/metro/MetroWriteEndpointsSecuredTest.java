@@ -39,6 +39,6 @@ class MetroWriteEndpointsSecuredTest {
                 checked++;
             }
         }
-        assertThat(checked).isEqualTo(13);
+        assertThat(checked).isEqualTo(14);
     }
 }

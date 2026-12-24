@@ -6,6 +6,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -20,7 +21,7 @@ import com.metroticket_api.audit.AuditLogService;
 import com.metroticket_api.security.CurrentUser;
 
 /**
- * Đối soát theo kỳ (UC18 A3): so khớp dữ liệu cổng thanh toán (bản ghi SePay gốc nhận qua webhook) với giao dịch hệ
+ * Đối soát theo kỳ (UC18 A3): so khớp dữ liệu cổng thanh toán (bản ghi SePay và VNPay gốc) với giao dịch hệ
  * thống theo mã giao dịch và số tiền. Chỉ đánh dấu đã đối soát trên bản ghi SePay, không sửa giao dịch gốc.
  */
 @Service
@@ -37,13 +38,16 @@ public class ReconciliationService {
     }
 
     private final SepayTransactionRepository sepay;
+    private final VnpayTransactionRepository vnpay;
     private final PaymentTransactionRepository payments;
     private final AuditLogService audit;
     private final Clock clock;
 
-    public ReconciliationService(SepayTransactionRepository sepay, PaymentTransactionRepository payments,
+    public ReconciliationService(SepayTransactionRepository sepay, VnpayTransactionRepository vnpay,
+            PaymentTransactionRepository payments,
             AuditLogService audit, Clock clock) {
         this.sepay = sepay;
+        this.vnpay = vnpay;
         this.payments = payments;
         this.audit = audit;
         this.clock = clock;
@@ -57,7 +61,8 @@ public class ReconciliationService {
         List<SepayTransaction> gateway = sepay.findIncomingInPeriod(from, to);
         List<PaymentTransaction> system = payments.findByMethodAndCreatedAtGreaterThanEqualAndCreatedAtLessThan(
                 PaymentMethod.SEPAY_QR, from, to);
-        Result result = compare(from, to, gateway, system);
+        Result result = merge(compare(from, to, gateway, system), compareVnpay(from, to, vnpay.findPaidInPeriod(from, to),
+                payments.findByMethodAndCreatedAtGreaterThanEqualAndCreatedAtLessThan(PaymentMethod.VNPAY, from, to)));
 
         Instant now = clock.instant();
         UUID actor = CurrentUser.id();
@@ -84,7 +89,8 @@ public class ReconciliationService {
             gatewayTotal += tx.getTransferAmount();
             PaymentTransaction payment = bySepayId.get(tx.getId());
             if (tx.getResult() != SepayResult.MATCHED) {
-                mismatches.add(new Mismatch(tx.getId(), null, tx.getTransferAmount(), null, tx.getResult(), tx.getNote()));
+                mismatches.add(new Mismatch(tx.getId(), payment == null ? null : payment.getId(), tx.getTransferAmount(),
+                        payment == null ? null : payment.getAmountVnd(), tx.getResult(), tx.getNote()));
             } else if (payment == null) {
                 mismatches.add(new Mismatch(tx.getId(), null, tx.getTransferAmount(), null, tx.getResult(),
                         "Cổng báo thành công nhưng hệ thống không có giao dịch"));
@@ -104,6 +110,70 @@ public class ReconciliationService {
             }
         }
         return new Result(from, to, gateway.size(), matched, mismatches.size(), gatewayTotal, systemTotal, mismatches);
+    }
+
+    /**
+     * Giống {@link #compare} cho VNPay, khớp theo vnp_TransactionNo. VNPay không có mã SePay nên {@code sepayId} để trống
+     * và lý do ghi kèm mã giao dịch VNPay.
+     */
+    static Result compareVnpay(Instant from, Instant to, List<VnpayTransaction> received, List<PaymentTransaction> system) {
+        // Cùng một giao dịch có thể được báo nhiều lần (IPN, trang return)
+        Map<String, VnpayTransaction> gateway = new LinkedHashMap<>();
+        received.forEach(tx -> gateway.putIfAbsent(String.valueOf(tx.getTransactionNo()), tx));
+        Map<String, PaymentTransaction> byTxnNo = new HashMap<>();
+        for (PaymentTransaction p : system) {
+            byTxnNo.put(vnpayNoOf(p.getProviderRef()), p);
+        }
+        List<Mismatch> mismatches = new ArrayList<>();
+        int matched = 0;
+        long gatewayTotal = 0;
+        for (Map.Entry<String, VnpayTransaction> entry : gateway.entrySet()) {
+            VnpayTransaction tx = entry.getValue();
+            gatewayTotal += tx.getAmountVnd();
+            PaymentTransaction payment = byTxnNo.get(entry.getKey());
+            String reason = null;
+            if (tx.getResult() != VnpayResult.MATCHED) {
+                reason = tx.getNote();
+            } else if (payment == null) {
+                reason = "Cổng báo thành công nhưng hệ thống không có giao dịch";
+            } else if (payment.getAmountVnd() != tx.getAmountVnd()) {
+                reason = "Số tiền lệch";
+            }
+            if (reason == null) {
+                matched++;
+            } else {
+                mismatches.add(new Mismatch(null, payment == null ? null : payment.getId(), tx.getAmountVnd(),
+                        payment == null ? null : payment.getAmountVnd(), SepayResult.valueOf(tx.getResult().name()),
+                        "VNPay " + entry.getKey() + ": " + reason));
+            }
+        }
+        long systemTotal = 0;
+        for (PaymentTransaction p : system) {
+            systemTotal += p.getAmountVnd();
+            String txnNo = vnpayNoOf(p.getProviderRef());
+            if (!gateway.containsKey(txnNo)) {
+                mismatches.add(new Mismatch(null, p.getId(), 0, p.getAmountVnd(), null,
+                        "VNPay " + txnNo + ": Hệ thống có giao dịch nhưng không có dữ liệu cổng trong kỳ"));
+            }
+        }
+        return new Result(from, to, gateway.size(), matched, mismatches.size(), gatewayTotal, systemTotal, mismatches);
+    }
+
+    private static Result merge(Result a, Result b) {
+        List<Mismatch> all = new ArrayList<>(a.mismatches());
+        all.addAll(b.mismatches());
+        return new Result(a.from(), a.to(), a.gatewayCount() + b.gatewayCount(), a.matchedCount() + b.matchedCount(),
+                all.size(), a.gatewayTotalVnd() + b.gatewayTotalVnd(), a.systemTotalVnd() + b.systemTotalVnd(), all);
+    }
+
+    /** providerRef có dạng VNPAY-{mã giao dịch} hoặc VNPAY-{mã giao dịch}/{mã ngân hàng}. */
+    static String vnpayNoOf(String providerRef) {
+        if (providerRef == null || !providerRef.startsWith("VNPAY-")) {
+            return "không rõ mã";
+        }
+        String rest = providerRef.substring("VNPAY-".length());
+        int slash = rest.indexOf('/');
+        return slash < 0 ? rest : rest.substring(0, slash);
     }
 
     /** providerRef có dạng SEPAY-{id} hoặc SEPAY-{id}/{mã ngân hàng}. */

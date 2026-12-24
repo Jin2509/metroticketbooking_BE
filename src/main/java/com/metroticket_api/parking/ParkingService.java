@@ -124,6 +124,10 @@ public class ParkingService {
             occupied.put(row[0] + ":" + row[1], (Long) row[2]);
         }
         Instant now = clock.instant();
+        // Lượt đặt chỗ cũng chiếm chỗ, giống cách tính khi nhận xe
+        for (Object[] row : bookings.countHoldingByLot(ids, now)) {
+            occupied.merge(row[0] + ":" + row[1], (Long) row[2], Long::sum);
+        }
         return found.stream().map(lot -> toLotResponse(lot, ratesByLot.getOrDefault(lot.getId(), List.of()), occupied, now))
                 .toList();
     }
@@ -160,20 +164,30 @@ public class ParkingService {
         return getLot(lotId);
     }
 
-    /** Thêm/sửa sức chứa và giá của 1 loại xe. Không cho giảm sức chứa xuống dưới số xe đang gửi. */
+    /** Thêm/sửa sức chứa và giá của 1 loại xe. Không cho giảm sức chứa xuống dưới số xe đang gửi và đã đặt chỗ. */
     @Transactional
     public LotResponse upsertRate(Long lotId, VehicleType vehicleType, UpsertRateRequest request) {
         ParkingLot lot = requireLot(lotId);
         ParkingRate rate = rates.findForUpdate(lotId, vehicleType).orElseGet(() -> new ParkingRate(lot, vehicleType));
         long parked = sessions.countByLotIdAndVehicleTypeAndStatus(lotId, vehicleType, ParkingSessionStatus.PARKED);
-        if (request.capacity() < parked) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "Sức chứa mới (" + request.capacity() + ") nhỏ hơn số xe đang gửi (" + parked + ")");
+        long needed = parked + peakBookings(lotId, vehicleType, clock.instant());
+        if (request.capacity() < needed) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Sức chứa mới (" + request.capacity()
+                    + ") nhỏ hơn số xe đang gửi và đã đặt (" + needed + ")");
         }
         rate.update(request.capacity(), request.dayPriceVnd(), request.overnightPriceVnd(), request.monthlyPriceVnd(),
                 request.parkAndRideDiscountPercent() == null ? 0 : request.parkAndRideDiscountPercent());
         rates.save(rate);
         return getLot(lotId);
+    }
+
+    /** Số chỗ bị lượt đặt giữ nhiều nhất cùng lúc, từ bây giờ: đỉnh luôn rơi vào lúc một lượt bắt đầu. */
+    private long peakBookings(Long lotId, VehicleType type, Instant now) {
+        long peak = bookings.countHolding(lotId, type, now, now);
+        for (Instant start : bookings.findUpcomingStarts(lotId, type, now)) {
+            peak = Math.max(peak, bookings.countHolding(lotId, type, start, start));
+        }
+        return peak;
     }
 
     // ===================== Xe vào / xe ra =====================

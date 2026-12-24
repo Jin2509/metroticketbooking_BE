@@ -70,6 +70,7 @@ class ChatbotStationLookupTest {
         geocoding = mock(GeoapifyGeocodingClient.class);
         when(stations.findAll()).thenReturn(List.of(benThanh, thuDuc, thuThiem));
         when(stations.findByStatus(StationStatus.ACTIVE)).thenReturn(List.of(benThanh, thuDuc, thuThiem));
+        when(stations.findServedStations()).thenReturn(List.of(benThanh, thuDuc, thuThiem));
         tools = new ChatbotTools(mock(TicketProductService.class), mock(TicketRepository.class),
                 mock(LoyaltyService.class), stations, lineStations, mock(MapService.class), trainPositions,
                 facilities, buses, mock(FareService.class), geocoding, mock(MetroLineRepository.class),

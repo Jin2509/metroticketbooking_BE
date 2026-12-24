@@ -1,0 +1,82 @@
+# Cấu hình train và đánh giá mô hình dự báo quanh ga (docs/specs/spec-a-du-bao-quanh-ga.md).
+seed: 42
+
+# Mô hình phải dùng được cho ga chưa từng thấy, nên các cột định danh và tọa độ thô bị cấm làm đặc trưng.
+# is_holiday, is_tet: D7a gần như không có ngày lễ. max_velocity: trống 85% số dòng.
+forbidden_features: [_id, station_id, station_code, station_name, segment_id, street_id, street_name, s_node_id, e_node_id,
+                     lat, lon, date, max_velocity, is_holiday, is_tet]
+
+levels:
+  order: [FREE, SLOW, CONGESTED, JAMMED]
+  labels_vi: {FREE: Thông thoáng, SLOW: Đông xe, CONGESTED: Ùn ứ, JAMMED: Kẹt nặng}
+  from_los: {A: FREE, B: FREE, C: SLOW, D: CONGESTED, E: JAMMED, F: JAMMED}
+  # LOS của D7a theo ngưỡng km/h tuyệt đối (spec A mục 3, điểm 2). Khi có D7b, quy tốc độ TomTom bằng chính ngưỡng này,
+  # không theo tỷ lệ với tốc độ lúc đường trống.
+  from_speed_kmh: {FREE: 30, SLOW: 25, CONGESTED: 20, JAMMED: 0}   # ngưỡng dưới của từng mức
+
+# Khung 30 phút (giờ VN) có đủ dữ liệu: 06:00 → 22:30. Khung khác không dự báo.
+slots: {first: 12, last: 45}
+
+m1_traffic:
+  data: data/raw/d7a_kaggle_hcmc/train.csv
+  segments: data/raw/d7a_kaggle_hcmc/segments.csv
+  nodes: data/raw/d7a_kaggle_hcmc/nodes.csv
+  source_utc_offset_hours: 7        # date/period trong train.csv là UTC
+  center: {lat: 10.7725, lon: 106.6980}
+  street_types: [motorway, trunk, primary, secondary, tertiary, residential, unclassified]   # còn lại: other
+  features:
+    time: [slot_sin, slot_cos, weekday_sin, weekday_cos, is_weekend]
+    weather: [precipitation, temperature_2m]
+    road: [street_level, street_type, length]
+    location: [distance_to_center_m,
+               school_800m, university_800m, hospital_800m, market_800m, office_800m, bus_stop_800m, food_800m, leisure_800m,
+               school_2km, university_2km, hospital_2km, market_2km, office_2km, bus_stop_2km, food_2km, leisure_2km,
+               road_km_primary_2km, road_km_secondary_2km, road_km_tertiary_2km]
+  categorical: [street_type]
+  day_weight_cap: 1000              # tổng trọng số tối đa của một ngày (03/08/2020 chiếm 22% số dòng)
+  baseline: {min_rows: 10}
+  model:
+    params: {objective: multiclass, num_class: 4, learning_rate: 0.05, num_leaves: 31, min_child_samples: 50,
+             subsample: 0.8, subsample_freq: 1, colsample_bytree: 0.8, reg_lambda: 0.0}
+    max_trees: 1000
+    early_stopping_rounds: 50
+  # Lưới thử trên validation của T1 (tối đa 20 cấu hình, ghi lại tất cả vào báo cáo). Không bao giờ chọn trên test.
+  search:
+    - {}
+    - {num_leaves: 15, min_child_samples: 200}
+    - {num_leaves: 15, min_child_samples: 200, reg_lambda: 10.0, colsample_bytree: 0.5}
+    - {num_leaves: 7, min_child_samples: 200, reg_lambda: 10.0}
+    - {num_leaves: 63, min_child_samples: 100, reg_lambda: 10.0}
+    - {num_leaves: 31, min_child_samples: 300, learning_rate: 0.03, colsample_bytree: 0.5}
+  decision: {tau_min: 0.20, tau_max: 0.60, tau_step: 0.05, recall_min: 0.70}
+
+aggregation:
+  radius_m: 2000
+  inner_m: 800
+  ring_weight: {inner: 1.0, outer: 0.5}
+  level_weight: {1: 1.0, 2: 0.8, 3: 0.6, 4: 0.4}
+  axis: {max_street_level: 3, min_length_m: 300, max_names: 3}
+
+m2_area:                            # không train riêng: tính từ xác suất M1 (spec A mục 5.6)
+  share_medium: 0.15
+  share_high: 0.35
+  min_segments_per_cell: 20         # ô (ga × khung) dùng để kiểm định
+  min_cells_per_fold: 30
+
+splits:
+  random_row_split: false           # cấm: làm điểm cao giả vì các khung giờ kề nhau gần như giống hệt
+  t1_time: {train_until: 2020-12-23, validation_until: 2021-01-05}
+  t2_area: {folds: configs/folds.yaml, radius_m: 2000, buffer_m: 500, validation_day_share: 0.15}
+
+acceptance:                         # không tự hạ để mô hình đạt
+  bootstrap: {rounds: 1000, confidence: 0.95}
+  congested_recall_min: 0.70
+  ece_max: 0.08
+  ece_bins: 15
+
+confidence:
+  min_observed_segments: 50         # dưới mức này trong 2 km thì tin cậy LOW
+  approximate_coordinate_sources: [nominatim, snapshot]
+
+horizon_days: 7
+output: {models: models, reports: eval/reports, forecasts: data/forecasts, osm_points: data/interim/osm_points.csv.gz}

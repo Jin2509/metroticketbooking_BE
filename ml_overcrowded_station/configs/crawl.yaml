@@ -1,0 +1,117 @@
+# Cấu hình crawler của mô hình dự báo kẹt xe và mức đông quanh ga. Đường dẫn tính từ thư mục ml_overcrowded_station/.
+# Khóa API KHÔNG để ở đây: đặt trong ml_overcrowded_station/.env (mẫu: .env.example).
+
+http:
+  timeout_seconds: 60
+  max_attempts: 4
+  backoff_seconds: 2          # nhân đôi sau mỗi lần lỗi
+  user_agent: "station-feature-crawler/1.0 (python-requests)"
+
+timezone: Asia/Ho_Chi_Minh
+
+stations:
+  # API công khai của backend (không cần đăng nhập): sơ đồ tổng quát quy hoạch, gồm cả tuyến chưa khai thác.
+  # Ga/tuyến mới thêm vào DB tự có mặt ở đây; cột operating = 1 khi đã khai thác.
+  api_url: http://localhost:8080/api/v1/public/map/master-plan
+  snapshot: configs/stations.csv            # bản chụp, dùng khi backend không chạy; chatbot-ml (D3) cũng đọc file này
+  lines_snapshot: configs/lines.csv         # tuyến theo quy hoạch: trạng thái, năm dự kiến khai thác...
+  traffic_points: configs/traffic_points.csv # điểm đo chọn tay; ga không có dòng nào thì đo tại tọa độ ga
+  coords: configs/station_coords.csv        # tọa độ đã đối chiếu (lệnh `coords`), ghi đè tọa độ ước lượng khi load
+
+# Tọa độ ga quy hoạch (`python -m crawl coords`): đối chiếu manual > Wikidata > OSM > Nominatim > tọa độ hiện có.
+coords:
+  output: configs/station_coords.csv
+  offline_output: data/interim/station_coords_offline.csv   # `coords --offline` ghi vào đây, không đè output
+  manual: configs/station_coords_manual.csv  # tọa độ người đã kiểm tra trên bản đồ, luôn được ưu tiên
+  cache: data/interim/nominatim_cache.json
+  bbox: {south: 10.35, west: 106.35, north: 11.20, east: 107.05}   # TP.HCM (gồm cả Củ Chi, Cần Giờ)
+  max_shift_m: 3000          # nguồn lệch xa tọa độ hiện có hơn mức này: không tự dùng, đánh dấu cần duyệt
+  agree_m: 300               # Wikidata và OSM khớp trong khoảng này thì tin cậy HIGH
+  min_station_gap_m: 300     # hai ga khác nhau gần hơn mức này: nghi trùng địa danh, cần duyệt
+  same_name_elsewhere_m: 10000   # nguồn trùng tên nhưng xa hơn mức này là nơi khác hẳn: ghi chú, không bắt duyệt
+  osm_cache: data/interim/osm_metro_stations.json   # ga metro đọc từ bản trích xuất, đọc lại khi file đổi
+  wikidata:
+    url: https://query.wikidata.org/sparql
+    systems: [Q2198304, Q85766917]   # hai mục "Ho Chi Minh City Metro" trên Wikidata
+  nominatim:
+    # Chính sách dùng chung: tối đa 1 yêu cầu/giây, có lưu đệm. Chỉ hỏi cho ga chưa khai thác không có nguồn khác.
+    url: https://nominatim.openstreetmap.org/search
+    min_interval_seconds: 1.1
+    limit: 5
+    max_shift_m: 1500          # chặt hơn max_shift_m chung: địa danh, nhất là con đường, chỉ gần đúng vị trí ga
+    # Tâm phường/quận không phải vị trí nhà ga: thà giữ tọa độ ước lượng theo hướng tuyến còn hơn.
+    exclude_kinds: ["boundary/*", "place/*"]
+    suffix: "Thành phố Hồ Chí Minh, Việt Nam"
+
+# D7a: kẹt xe TP.HCM (Kaggle, CC0). Kích thước lấy từ metadata Kaggle ngày 16/12/2026.
+kaggle_hcmc:
+  base_url: https://www.kaggle.com/api/v1/datasets/download/thanhnguyen2612/traffic-flow-data-in-ho-chi-minh-city-viet-nam
+  output: data/raw/d7a_kaggle_hcmc
+  files:
+    streets.csv: {bytes: 201060, columns: [_id, level, max_velocity, name, type]}
+    segments.csv: {bytes: 10287487, columns: [_id, created_at, updated_at, s_node_id, e_node_id, length, street_id, max_velocity, street_level, street_name, street_type]}
+    nodes.csv: {bytes: 19444470, columns: [_id, long, lat]}
+    segment_status.csv: {bytes: 3579383, columns: [_id, updated_at, segment_id, velocity]}
+    train.csv: {bytes: 4989743, columns: [_id, segment_id, date, weekday, period, LOS, s_node_id, e_node_id, length, street_id, max_velocity, street_level, street_name, street_type, long_snode, lat_snode, long_enode, lat_enode]}
+  coverage_radius_m: 2000
+
+# D7b: tốc độ và sự cố hiện tại (TomTom).
+tomtom:
+  # Chỉ bật SAU KHI đã đọc điều khoản và xác nhận được phép lưu và train trên dữ liệu này.
+  enabled: false
+  terms_reviewed_by: ""
+  terms_reviewed_at: ""
+  window: {start: "06:00", end: "21:00"}
+  # Đo cả ga trên tuyến quy hoạch (chưa khai thác) để mô hình học trên toàn mạng lưới tương lai.
+  # Hạn mức chỉ đủ ~24 điểm mỗi mốc, nên khi bật thì các ga được đo luân phiên, mỗi ga thưa hơn.
+  # Đặt false để chỉ đo ga đang khai thác.
+  include_planned_stations: true
+  flow:
+    url: https://api.tomtom.com/traffic/services/4/flowSegmentData/absolute/10/json
+    output: data/raw/d7b_tomtom_flow
+    interval_minutes: 30
+    skip_slots: ["12:30", "13:00", "13:30", "14:00"]   # còn 26 lượt/ngày
+    monthly_limit: 19500      # gói miễn phí 20.000/tháng, chừa lại 500
+  incidents:
+    url: https://api.tomtom.com/traffic/services/5/incidentDetails
+    output: data/raw/d7b_tomtom_incidents
+    interval_minutes: 15
+    skip_slots: []
+    monthly_limit: 2400       # gói miễn phí 2.500/tháng
+    bbox_margin_degrees: 0.01
+    language: en-GB
+    fields: "{incidents{type,geometry{type,coordinates},properties{id,iconCategory,magnitudeOfDelay,events{description,code},startTime,endTime,from,to,length,delay,timeValidity}}}"
+  quota_file: data/interim/tomtom_quota.json
+
+# F2: thời tiết lịch sử (Open-Meteo, CC BY 4.0).
+weather:
+  url: https://archive-api.open-meteo.com/v1/archive
+  output: data/raw/f2_open_meteo
+  # D7a có bản ghi từ 07/2020, file đăng 20/05/2021. Lệnh `check` báo nếu khoảng này không phủ hết.
+  ranges:
+    - {start: 2020-07-01, end: 2021-05-20}
+  hourly: [precipitation, temperature_2m, relative_humidity_2m, weather_code]
+  points:
+    - {name: trung_tam, lat: 10.775, lon: 106.700}
+    - {name: thu_duc, lat: 10.850, lon: 106.775}
+    - {name: tay_bac, lat: 10.805, lon: 106.637}
+  # Dự báo 7 ngày cho lần chạy hằng ngày (src/forecast/run_daily.py), cùng biến và cùng điểm.
+  forecast_url: https://api.open-meteo.com/v1/forecast
+
+# F1: đặc điểm vị trí quanh ga (OpenStreetMap, ODbL), bản trích xuất Geofabrik, khoảng 336 MB.
+osm:
+  url: https://download.geofabrik.de/asia/vietnam-latest.osm.pbf
+  output: data/raw/f1_osm
+  extract: vietnam-latest.osm.pbf
+  result: station_context.json
+  radius_m: 2000
+  roads: [motorway, trunk, primary, secondary, tertiary, residential]
+  poi:
+    school: {amenity: [school, kindergarten]}
+    university: {amenity: [university, college]}
+    hospital: {amenity: [hospital, clinic]}
+    market: {amenity: [marketplace], shop: [mall, supermarket, department_store]}
+    office: {office: ["*"]}
+    bus_stop: {highway: [bus_stop]}
+    food: {amenity: [restaurant, cafe, fast_food]}
+    leisure: {leisure: [park, stadium, sports_centre], tourism: [attraction, museum]}

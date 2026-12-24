@@ -1,0 +1,18 @@
+# Dữ liệu thô / trung gian và trọng số mô hình không đưa lên git (file lớn)
+data/raw/*
+data/interim/*
+models/*
+!data/raw/.gitkeep
+!data/interim/.gitkeep
+!models/.gitkeep
+!models/model_card.md
+__pycache__/
+.venv/
+*.onnx
+*.pt
+
+# Khóa API
+.env
+
+# Dự báo chạy thử
+data/forecasts/

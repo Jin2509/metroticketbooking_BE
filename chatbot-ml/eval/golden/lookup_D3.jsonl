@@ -1,0 +1,38 @@
+{"id": "st-01", "kind": "station", "query": "Bến Thành", "expect": ["ST001"]}
+{"id": "st-02", "kind": "station", "query": "ga ben thanh", "expect": ["ST001"]}
+{"id": "st-03", "kind": "station", "query": "nhà ga Bến Thành", "expect": ["ST001"]}
+{"id": "st-04", "kind": "station", "query": "ben thanhh", "expect": ["ST001"]}
+{"id": "st-05", "kind": "station", "query": "bx suoi tien", "expect": ["ST014"]}
+{"id": "st-06", "kind": "station", "query": "BX Suối Tiên", "expect": ["ST014"]}
+{"id": "st-07", "kind": "station", "query": "suoi tieen", "expect": ["ST014"]}
+{"id": "st-08", "kind": "station", "query": "ĐHQG", "expect": ["ST013"]}
+{"id": "st-09", "kind": "station", "query": "dh quoc gia", "expect": ["ST013"]}
+{"id": "st-10", "kind": "station", "query": "khu cnc", "expect": ["ST012"]}
+{"id": "st-11", "kind": "station", "query": "Nhà hát TP", "expect": ["ST002"]}
+{"id": "st-12", "kind": "station", "query": "nha hat thanh pho", "expect": ["ST002"]}
+{"id": "st-13", "kind": "station", "query": "sb tan son nhat", "expect": ["L4B-02"]}
+{"id": "st-14", "kind": "station", "query": "san bay", "expect": ["L4B-02"]}
+{"id": "st-15", "kind": "station", "query": "cv gia dinh", "expect": ["L4-05"]}
+{"id": "st-16", "kind": "station", "query": "ngã 6 cộng hòa", "expect": ["L3A-03"]}
+{"id": "st-17", "kind": "station", "query": "ba queo", "expect": ["ST023"]}
+{"id": "st-18", "kind": "station", "query": "tham luong", "expect": ["ST024"]}
+{"id": "st-19", "kind": "station", "query": "thu duc", "expect": ["ST011"]}
+{"id": "st-20", "kind": "station", "query": "ST014", "expect": ["ST014"]}
+{"id": "st-21", "kind": "station", "query": "ga thu thiem", "expect": []}
+{"id": "st-22", "kind": "station", "query": "ga", "expect": []}
+{"id": "ln-01", "kind": "line", "query": "tuyến 1", "expect": ["BTS-01"]}
+{"id": "ln-02", "kind": "line", "query": "metro số 2", "expect": ["BTS-02"]}
+{"id": "ln-03", "kind": "line", "query": "tuyen so 3a", "expect": ["BTS-03A"]}
+{"id": "ln-04", "kind": "line", "query": "line 3B", "expect": ["BTS-03B"]}
+{"id": "ln-05", "kind": "line", "query": "tuyến 3", "expect": ["BTS-03A", "BTS-03B"]}
+{"id": "ln-06", "kind": "line", "query": "tuyến 4", "expect": ["BTS-04"]}
+{"id": "ln-07", "kind": "line", "query": "4b", "expect": ["BTS-04B"]}
+{"id": "ln-08", "kind": "line", "query": "BTS-05", "expect": ["BTS-05"]}
+{"id": "ln-09", "kind": "line", "query": "Bến Thành - Suối Tiên", "expect": ["BTS-01"]}
+{"id": "ln-10", "kind": "line", "query": "tuyen ben thanh tham luong", "expect": ["BTS-02"]}
+{"id": "ln-11", "kind": "line", "query": "tuyến 9", "expect": []}
+{"id": "op-01", "kind": "operating", "query": "Bến Thành", "expect": ["OPERATING"]}
+{"id": "op-02", "kind": "operating", "query": "Tân Kiên", "expect": ["STATION_NOT_OPERATING"]}
+{"id": "op-03", "kind": "operating", "query": "san bay tan son nhat", "expect": ["STATION_NOT_OPERATING"]}
+{"id": "op-04", "kind": "operating", "query": "Bà Queo", "expect": ["OPERATING"]}
+{"id": "op-05", "kind": "operating", "query": "Phú Lâm", "expect": ["STATION_NOT_OPERATING"]}

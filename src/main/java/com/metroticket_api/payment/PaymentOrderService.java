@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -21,7 +22,9 @@ import org.springframework.http.HttpStatus;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 import org.springframework.web.server.ResponseStatusException;
@@ -114,11 +117,13 @@ public class PaymentOrderService {
     private final Clock clock;
     private final com.metroticket_api.notification.NotificationDispatcher notifier;
     private final SystemParamService params;
+    private final TransactionTemplate transaction;
 
     public PaymentOrderService(PaymentOrderRepository orders, SepayTransactionRepository sepayTransactions,
             PaymentService payments, PaymentProps props, List<PaymentFulfiller> fulfillerBeans, Clock clock,
             com.metroticket_api.notification.NotificationDispatcher notifier, SystemParamService params,
-            VnpayClient vnpay, VnpayTransactionRepository vnpayTransactions) {
+            VnpayClient vnpay, VnpayTransactionRepository vnpayTransactions, PlatformTransactionManager transactionManager) {
+        this.transaction = new TransactionTemplate(transactionManager);
         this.vnpay = vnpay;
         this.vnpayTransactions = vnpayTransactions;
         this.notifier = notifier;
@@ -232,8 +237,31 @@ public class PaymentOrderService {
     // ===================== Webhook =====================
 
     /** Xử lý idempotent. Mọi kết quả (kể cả không khớp) đều trả về bình thường để SePay không gửi lại. */
-    @Transactional
     public SepayResult handleWebhook(SepayWebhookPayload payload) {
+        return recordingMoney("SePay " + payload.id(), failure -> processSepay(payload, failure));
+    }
+
+    /**
+     * Chạy {@code process} trong một transaction. Nếu giao vé/chỗ gửi xe ném lỗi thì cả transaction đã bị huỷ, nên chạy
+     * lại lần hai không giao hàng nữa mà ghi tiền về và chuyển sang chờ hoàn: tiền khách trả luôn có dấu vết.
+     */
+    private <T> T recordingMoney(String source, Function<String, T> process) {
+        try {
+            return transaction.execute(status -> process.apply(null));
+        } catch (FulfilmentException e) {
+            log.error("{}: lỗi khi kích hoạt đơn, chuyển sang chờ hoàn tiền", source, e.getCause());
+            String failure = "Lỗi hệ thống khi kích hoạt (" + e.getCause().getClass().getSimpleName() + ")";
+            return transaction.execute(status -> process.apply(failure));
+        }
+    }
+
+    private static final class FulfilmentException extends RuntimeException {
+        FulfilmentException(RuntimeException cause) {
+            super(cause);
+        }
+    }
+
+    private SepayResult processSepay(SepayWebhookPayload payload, String systemFailure) {
         if (sepayTransactions.existsById(payload.id())) {
             return sepayTransactions.findById(payload.id()).map(SepayTransaction::getResult).orElse(SepayResult.IGNORED);
         }
@@ -265,6 +293,8 @@ public class PaymentOrderService {
                 default -> "Đơn đã bị khách huỷ";
             };
             tx.resolve(SepayResult.NEEDS_REFUND, order.getId(), reason);
+            payments.recordForRefund(order.getUserId(), order.getPurpose(), order.getReferenceId(),
+                    Math.toIntExact(amount), PaymentMethod.SEPAY_QR, String.valueOf(payload.id()), payload.referenceCode());
             // Khách đã mất tiền mà không nhận được gì: báo để khách biết tiền sẽ được hoàn
             notifyPayment(order, "Đã nhận " + amount + " đ, đang chờ hoàn tiền", "Đơn " + order.getOrderCode() + ": "
                     + reason.toLowerCase(Locale.ROOT) + ". Bộ phận hỗ trợ sẽ hoàn lại khoản này cho bạn.",
@@ -285,7 +315,7 @@ public class PaymentOrderService {
         order.markPaid(paid, payload.id(), now);
         payments.recordSepay(order.getUserId(), order.getPurpose(), order.getReferenceId(), paid, payload.id(),
                 payload.referenceCode());
-        String failure = deliver(order, paid, now, "SePay " + payload.id());
+        String failure = deliver(order, paid, now, systemFailure);
         if (failure != null) {
             tx.resolve(SepayResult.NEEDS_REFUND, order.getId(), failure);
             return tx.getResult();
@@ -298,14 +328,15 @@ public class PaymentOrderService {
      * Đơn đã nhận đủ tiền: giao vé/lượt gửi xe/vé tháng rồi báo khách. Không giao được thì chuyển giao dịch sang chờ
      * hoàn và trả về lý do; thành công trả null.
      */
-    private String deliver(PaymentOrder order, int paid, Instant now, String source) {
-        String failure;
-        try {
-            failure = fulfiller(order).fulfil(order, now);
-        } catch (RuntimeException e) {
-            // Không để exception rollback cả bản ghi giao dịch: cổng sẽ gửi lại mãi mà tiền khách không được ghi nhận
-            log.error("{}: lỗi khi kích hoạt đơn {}", source, order.getOrderCode(), e);
-            failure = "Lỗi hệ thống khi kích hoạt (" + e.getClass().getSimpleName() + ")";
+    private String deliver(PaymentOrder order, int paid, Instant now, String systemFailure) {
+        String failure = systemFailure;
+        if (failure == null) {
+            try {
+                failure = fulfiller(order).fulfil(order, now);
+                orders.flush(); // lỗi ràng buộc DB phải lộ ra ở đây, không phải lúc commit
+            } catch (RuntimeException e) {
+                throw new FulfilmentException(e);
+            }
         }
         if (failure != null) {
             payments.refundAll(order.getPurpose(), order.getReferenceId());
@@ -328,8 +359,11 @@ public class PaymentOrderService {
      * Xử lý kết quả VNPay báo về (IPN hoặc trang return), idempotent: IPN gửi lại, hoặc cả IPN lẫn return cùng tới, chỉ
      * giao hàng một lần (khoá dòng đơn + so vnp_TransactionNo đã lưu).
      */
-    @Transactional
     public VnpayOutcome handleVnpay(Map<String, String> p, VnpayTransaction.Source source) {
+        return recordingMoney("VNPay " + p.get("vnp_TransactionNo"), failure -> processVnpay(p, source, failure));
+    }
+
+    private VnpayOutcome processVnpay(Map<String, String> p, VnpayTransaction.Source source, String systemFailure) {
         if (!vnpay.verify(p)) {
             log.warn("VNPay {}: sai chữ ký (txnRef={})", source, p.get("vnp_TxnRef"));
             return VnpayOutcome.of("97", "Invalid signature");
@@ -349,7 +383,7 @@ public class PaymentOrderService {
         Optional<PaymentOrder> found = orders.findByOrderCodeForUpdate(code)
                 .filter(o -> o.getMethod() == PaymentMethod.VNPAY);
         if (found.isEmpty()) {
-            vnpayTransactions.save(new VnpayTransaction(p, amount, source, now)
+            saveOnce(new VnpayTransaction(p, amount, source, now)
                     .resolve(VnpayResult.UNMATCHED, null, "Không có đơn VNPay " + code));
             return VnpayOutcome.of("01", "Order not found");
         }
@@ -359,7 +393,7 @@ public class PaymentOrderService {
             return outcome("02", "Order already confirmed", order, responseCode);
         }
         if (amount != order.getAmountVnd()) {
-            vnpayTransactions.save(new VnpayTransaction(p, amount, source, now).resolve(VnpayResult.AMOUNT_MISMATCH,
+            saveOnce(new VnpayTransaction(p, amount, source, now).resolve(VnpayResult.AMOUNT_MISMATCH,
                     order.getId(), "VNPay báo " + amount + " đ, đơn cần " + order.getAmountVnd() + " đ"));
             return outcome("04", "Invalid amount", order, responseCode);
         }
@@ -370,8 +404,13 @@ public class PaymentOrderService {
                     case EXPIRED -> "Thanh toán xong sau khi đơn đã hết hạn";
                     default -> "Đơn đã bị huỷ trước khi thanh toán xong";
                 };
-                vnpayTransactions.save(new VnpayTransaction(p, amount, source, now)
-                        .resolve(VnpayResult.NEEDS_REFUND, order.getId(), reason));
+                if (!saveOnce(new VnpayTransaction(p, amount, source, now)
+                        .resolve(VnpayResult.NEEDS_REFUND, order.getId(), reason))) {
+                    // IPN gửi lại hoặc khách tải lại trang kết quả: khoản này đã được ghi chờ hoàn
+                    return outcome("02", "Order already confirmed", order, responseCode);
+                }
+                payments.recordForRefund(order.getUserId(), order.getPurpose(), order.getReferenceId(),
+                        Math.toIntExact(amount), PaymentMethod.VNPAY, txnNo, p.get("vnp_BankTranNo"));
                 notifyPayment(order, "Đã nhận " + amount + " đ, đang chờ hoàn tiền", "Đơn " + order.getOrderCode()
                         + ": " + reason.toLowerCase(Locale.ROOT) + ". Bộ phận hỗ trợ sẽ hoàn lại khoản này cho bạn.",
                         "PAYMENT_REFUND:VNPAY-" + txnNo + ":", true);
@@ -393,10 +432,22 @@ public class PaymentOrderService {
         order.markPaidByVnpay(paid, txnNo, now);
         payments.recordVnpay(order.getUserId(), order.getPurpose(), order.getReferenceId(), paid, txnNo,
                 p.get("vnp_BankTranNo"));
-        String failure = deliver(order, paid, now, "VNPay " + txnNo);
+        String failure = deliver(order, paid, now, systemFailure);
         vnpayTransactions.save(new VnpayTransaction(p, amount, source, now).resolve(
                 failure == null ? VnpayResult.MATCHED : VnpayResult.NEEDS_REFUND, order.getId(), failure));
         return outcome("00", "Confirm Success", order, responseCode);
+    }
+
+    /**
+     * Lưu kết quả VNPay nếu giao dịch này chưa được ghi với cùng kết quả. Đơn đã được khoá dòng trước đó nên hai lần gọi
+     * đồng thời cho cùng đơn không cùng lọt qua.
+     */
+    private boolean saveOnce(VnpayTransaction tx) {
+        if (vnpayTransactions.existsByTxnRefAndTransactionNoAndResult(tx.getTxnRef(), tx.getTransactionNo(), tx.getResult())) {
+            return false;
+        }
+        vnpayTransactions.save(tx);
+        return true;
     }
 
     /** Trang return khi không ghi nhận kết quả ở đó (chỉ tin IPN): kiểm chữ ký rồi đọc trạng thái đơn hiện tại. */

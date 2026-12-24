@@ -1,0 +1,9 @@
+code,line_number,name,status,operating,color_hex,station_count,length_km,planned_length_km,planned_station_count,expected_open_year,opened_at
+BTS-01,1,Bến Thành - Suối Tiên,ACTIVE,1,#00AEEF,14,19.694,19.7,14,2024,2024-12-22
+BTS-02,2,Bến Thành - Tham Lương,ACTIVE,1,#E4002B,11,11.299,11.3,11,2030,
+BTS-03A,3A,Bến Thành - Tân Kiên,PLANNED,0,#F58220,10,15.874,19.8,10,2035,
+BTS-03B,3B,Ngã sáu Cộng Hòa - Hiệp Bình Phước,PLANNED,0,#8DC63F,9,12.093,12.1,9,2035,
+BTS-04,4,Thạnh Xuân - Khu đô thị Hiệp Phước,PLANNED,0,#FFC20E,13,31.183,36.2,13,2035,
+BTS-04B,4B,Công viên Gia Định - Lăng Cha Cả,PLANNED,0,#A05EB5,3,3.717,3.2,3,2035,
+BTS-05,5,Bến xe Cần Giuộc mới - Cầu Sài Gòn,PLANNED,0,#00A651,12,22.264,23.4,12,2035,
+BTS-06,6,Bà Quẹo - Vòng xoay Phú Lâm,PLANNED,0,#8B5E3C,5,8.202,6.8,5,2035,

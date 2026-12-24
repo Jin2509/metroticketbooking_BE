@@ -49,22 +49,38 @@ public class PaymentService {
                 clock.instant()));
     }
 
+    /**
+     * Tiền đã về nhưng đơn không còn nhận thanh toán (hết hạn, đã huỷ, trả hai lần): ghi giao dịch chờ hoàn để kế toán
+     * xác nhận bằng {@link #confirmRefunded} như mọi khoản hoàn khác.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public PaymentTransaction recordForRefund(UUID userId, PaymentPurpose purpose, String referenceId, int amountVnd,
+            PaymentMethod method, String gatewayId, String bankReference) {
+        PaymentTransaction payment = new PaymentTransaction(userId, purpose, referenceId, amountVnd, method,
+                providerRef(method == PaymentMethod.VNPAY ? "VNPAY-" : "SEPAY-", gatewayId, bankReference), clock.instant());
+        payment.markRefundPending();
+        return payments.save(payment);
+    }
+
+    private static String providerRef(String prefix, String gatewayId, String bankReference) {
+        String ref = prefix + gatewayId + (bankReference == null || bankReference.isBlank() ? "" : "/" + bankReference);
+        return ref.length() > 100 ? ref.substring(0, 100) : ref;
+    }
+
     /** Ghi nhận tiền chuyển khoản đã về qua SePay (gọi từ webhook). */
     @Transactional(propagation = Propagation.MANDATORY)
     public PaymentTransaction recordSepay(UUID userId, PaymentPurpose purpose, String referenceId, int amountVnd,
             long sepayId, String bankReference) {
-        String ref = "SEPAY-" + sepayId + (bankReference == null || bankReference.isBlank() ? "" : "/" + bankReference);
         return payments.save(new PaymentTransaction(userId, purpose, referenceId, amountVnd, PaymentMethod.SEPAY_QR,
-                ref.length() > 100 ? ref.substring(0, 100) : ref, clock.instant()));
+                providerRef("SEPAY-", String.valueOf(sepayId), bankReference), clock.instant()));
     }
 
     /** Ghi nhận tiền VNPay đã trừ của khách (gọi khi IPN/return báo thành công). */
     @Transactional(propagation = Propagation.MANDATORY)
     public PaymentTransaction recordVnpay(UUID userId, PaymentPurpose purpose, String referenceId, int amountVnd,
             String transactionNo, String bankTranNo) {
-        String ref = "VNPAY-" + transactionNo + (bankTranNo == null || bankTranNo.isBlank() ? "" : "/" + bankTranNo);
         return payments.save(new PaymentTransaction(userId, purpose, referenceId, amountVnd, PaymentMethod.VNPAY,
-                ref.length() > 100 ? ref.substring(0, 100) : ref, clock.instant()));
+                providerRef("VNPAY-", transactionNo, bankTranNo), clock.instant()));
     }
 
     /**

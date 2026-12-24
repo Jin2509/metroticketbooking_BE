@@ -1,6 +1,10 @@
 package com.metroticket_api.metro.line;
 
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
 
@@ -14,6 +18,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import com.metroticket_api.audit.AuditLogService;
 import com.metroticket_api.metro.announcement.AnnouncementRepository;
 import com.metroticket_api.metro.common.MetroLineStatus;
 import com.metroticket_api.metro.common.OperationConfigStatus;
@@ -24,6 +29,7 @@ import com.metroticket_api.metro.common.SortGuard;
 import com.metroticket_api.metro.line.MetroLineDtos.CreateLineRequest;
 import com.metroticket_api.metro.line.MetroLineDtos.LineResponse;
 import com.metroticket_api.metro.line.MetroLineDtos.UpdateLineRequest;
+import com.metroticket_api.metro.line.MetroLineDtos.UpdateLineStatusRequest;
 import com.metroticket_api.metro.station.LineStation;
 import com.metroticket_api.metro.station.LineStationRepository;
 import com.metroticket_api.metro.station.LineTransfer;
@@ -46,22 +52,38 @@ public class MetroLineService {
     private final OperationConfigRepository operationConfigs;
     private final TrainRepository trains;
     private final AnnouncementRepository announcements;
+    private final AuditLogService audit;
+    private final Clock clock;
+
+    private static final ZoneId VN = ZoneId.of("Asia/Ho_Chi_Minh");
+
+    /** Tuyến cần ít nhất 2 ga mới có thể đưa vào khai thác. */
+    static final int MIN_STATIONS_TO_OPERATE = 2;
+
+    /** Thứ tự trên sơ đồ tổng quát: display_order, tuyến chưa có thứ tự xếp cuối, rồi theo id. */
+    public static final Comparator<MetroLine> DISPLAY_ORDER = Comparator
+            .comparing(MetroLine::getDisplayOrder, Comparator.nullsLast(Comparator.naturalOrder()))
+            .thenComparing(MetroLine::getId, Comparator.nullsLast(Comparator.naturalOrder()));
 
     /** Các field client được phép truyền vào tham số sort của GET /lines. */
-    public static final Set<String> SORTABLE_FIELDS = Set.of("id", "code", "nameLine", "status", "createdAt", "updatedAt");
+    public static final Set<String> SORTABLE_FIELDS = Set.of("id", "code", "nameLine", "status", "displayOrder", "createdAt", "updatedAt");
 
     public MetroLineService(MetroLineRepository lines,
             LineStationRepository lineStationRepository,
             LineTransferRepository lineTransferRepository,
             OperationConfigRepository operationConfigs,
             TrainRepository trains,
-            AnnouncementRepository announcements) {
+            AnnouncementRepository announcements,
+            AuditLogService audit,
+            Clock clock) {
         this.lines = lines;
         this.lineStationRepository = lineStationRepository;
         this.lineTransferRepository = lineTransferRepository;
         this.operationConfigs = operationConfigs;
         this.trains = trains;
         this.announcements = announcements;
+        this.audit = audit;
+        this.clock = clock;
     }
 
     /**
@@ -92,7 +114,7 @@ public class MetroLineService {
      */
     @Transactional(readOnly = true)
     public List<LineResponse> listAll() {
-        return lines.findAll().stream().map(LineResponse::of).toList();
+        return lines.findAll().stream().sorted(DISPLAY_ORDER).map(LineResponse::of).toList();
     }
 
     /**
@@ -120,7 +142,19 @@ public class MetroLineService {
         }
         String colorHex = request.colorHex() == null || request.colorHex().isBlank() ? null : request.colorHex().trim();
         String description = request.description() == null || request.description().isBlank() ? null : request.description();
-        MetroLine line = new MetroLine(code, request.nameLine().trim(), colorHex, description, request.status());
+        // Tuyến mới mặc định nằm ở quy hoạch; muốn khai thác ngay thì tuyến phải có ga trước.
+        MetroLineStatus status = request.status() == null ? MetroLineStatus.PLANNED : request.status();
+        if (status.operating()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Tuyến mới chưa có ga nên không thể ở trạng thái ACTIVE. Hãy tạo ở quy hoạch, thêm ga rồi đưa vào khai thác");
+        }
+        MetroLine line = new MetroLine(code, request.nameLine().trim(), colorHex, description, status);
+        line.setLineNumber(blankToNull(request.lineNumber()));
+        line.setDisplayOrder(request.displayOrder());
+        line.setPlannedLengthKm(request.plannedLengthKm());
+        line.setPlannedStationCount(request.plannedStationCount());
+        line.setExpectedOpenYear(request.expectedOpenYear());
+        line.setPlanSource(blankToNull(request.planSource()));
         return LineResponse.of(lines.save(line));
     }
 
@@ -150,13 +184,65 @@ public class MetroLineService {
         if (request.description() != null) {
             line.setDescription(request.description().isBlank() ? null : request.description());
         }
-        if (request.status() != null && request.status() != line.getStatus()) {
-            if (request.status() != MetroLineStatus.ACTIVE) {
-                ensureNotOperating(lineId, "chuyển tuyến sang " + request.status());
-            }
-            line.setStatus(request.status());
+        if (request.lineNumber() != null) {
+            line.setLineNumber(blankToNull(request.lineNumber()));
+        }
+        if (request.displayOrder() != null) {
+            line.setDisplayOrder(request.displayOrder());
+        }
+        if (request.plannedLengthKm() != null) {
+            line.setPlannedLengthKm(request.plannedLengthKm());
+        }
+        if (request.plannedStationCount() != null) {
+            line.setPlannedStationCount(request.plannedStationCount());
+        }
+        if (request.expectedOpenYear() != null) {
+            line.setExpectedOpenYear(request.expectedOpenYear());
+        }
+        if (request.planSource() != null) {
+            line.setPlanSource(blankToNull(request.planSource()));
+        }
+        if (request.status() != null) {
+            changeStatus(line, request.status());
         }
         return LineResponse.of(lines.save(line));
+    }
+
+    /**
+     * Đổi trạng thái tuyến (website admin). Đưa tuyến vào khai thác (ACTIVE) thì tuyến hiện lên bản đồ,
+     * tìm đường và bán vé trên mobile; các trạng thái khác chỉ còn trên sơ đồ tổng quát quy hoạch.
+     */
+    @Transactional
+    public LineResponse updateStatus(Long lineId, UpdateLineStatusRequest request) {
+        MetroLine line = getById(lineId);
+        changeStatus(line, request.status());
+        return LineResponse.of(lines.save(line));
+    }
+
+    private void changeStatus(MetroLine line, MetroLineStatus status) {
+        MetroLineStatus old = line.getStatus();
+        if (status == old) {
+            return;
+        }
+        if (status.operating()) {
+            long stationCount = lineStationRepository.countByLineId(line.getId());
+            if (stationCount < MIN_STATIONS_TO_OPERATE) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "Tuyến cần ít nhất " + MIN_STATIONS_TO_OPERATE + " ga trước khi đưa vào khai thác");
+            }
+            if (line.getOpenedAt() == null) {
+                line.setOpenedAt(LocalDate.now(clock.withZone(VN)));
+            }
+        } else {
+            ensureNotOperating(line.getId(), "chuyển tuyến sang " + status);
+        }
+        line.setStatus(status);
+        audit.log("LINE_STATUS_CHANGED", "metro_line", line.getId(),
+                "Tuyến " + line.getCode() + ": " + old + " → " + status, String.valueOf(old), String.valueOf(status));
+    }
+
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
     }
 
     /**
